@@ -1,0 +1,238 @@
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import timedelta
+from typing import Any
+
+import httpx
+import pytest
+import redis
+from sqlalchemy.orm import Session
+
+from news_insight.collect.ego import EgoPage, EgoTrip
+from news_insight.collect.host import STALE_KEY, run_host, stale_alert
+from news_insight.collect.models import SourceRuntime
+from news_insight.sources.enums import AccessMethod, SourceStatus, ValidationStage
+from news_insight.sources.models import Source
+from tests.collect.test_service import Budget, FakeGate
+from tests.collect.test_threads import NOW, block, post
+from tests.factories import build_source
+from tests.helpers import mock_fetcher
+
+pytestmark = pytest.mark.db
+
+
+class FakeReader:
+    def __init__(self, *pages: EgoPage) -> None:
+        self.pages = list(pages)
+        self.visited: list[str] = []
+        self.finished = 0
+
+    def visit(self, url: str) -> EgoPage:
+        self.visited.append(url)
+        page = self.pages.pop(0) if len(self.pages) > 1 else self.pages[0]
+        return EgoPage(url=page.url or url, title=page.title, blocks=page.blocks, wall=page.wall)
+
+    def finish(self) -> None:
+        self.finished += 1
+
+
+GOOD = EgoPage(
+    url="",
+    title="Threads",
+    blocks=[block([post(f"Df{n}", hours_ago=n) for n in range(1, 4)])],
+    wall=False,
+)
+LOGIN = EgoPage(url="https://www.threads.com/login?next=%2F", title="Log in", blocks=[], wall=False)
+
+
+def scope_for(db_session: Session):
+    @contextmanager
+    def scope() -> Iterator[Session]:
+        with db_session.begin_nested():
+            yield db_session
+
+    return scope
+
+
+def add_host(session: Session, slug: str, **overrides: Any) -> Source:
+    source = build_source(
+        key=f"threads-search-{slug}",
+        access_method=AccessMethod.HOST_BROWSER,
+        endpoint_url=f"https://www.threads.com/search?q={slug}&serp_type=default",
+        official_domain="threads.com",
+        config={"mode": "threads", "max_age_days": 14, "probe_max_age_days": 14},
+        **{"validation_stage": ValidationStage.V3, **overrides},
+    )
+    session.add(source)
+    session.flush()
+    return source
+
+
+def html_fetcher():
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/robots.txt":
+            return httpx.Response(404)
+        return httpx.Response(200, headers={"content-type": "text/html"}, content=b"<html></html>")
+
+    return mock_fetcher(handler)
+
+
+@pytest.fixture
+def alerts() -> list[tuple[str, str]]:
+    return []
+
+
+@pytest.fixture
+def trip(redis_client: redis.Redis, alerts: list) -> EgoTrip:
+    return EgoTrip(redis_client, lambda title, message: alerts.append((title, message)))
+
+
+def run(db_session: Session, reader: FakeReader, trip: EgoTrip, **overrides: Any):
+    pauses: list[float] = []
+    values: dict[str, Any] = {
+        "reader": reader,
+        "trip": trip,
+        "gate": FakeGate(),
+        "fetcher": html_fetcher(),
+        "limiter": Budget(),
+        "now": NOW,
+        "sleep": pauses.append,
+        "uniform": lambda low, high: 90.0,
+        **overrides,
+    }
+    return run_host(scope_for(db_session), **values), pauses
+
+
+def test_validates_a_new_host_candidate_through_the_browser(
+    db_session: Session, trip: EgoTrip
+) -> None:
+    source = add_host(db_session, "ai-chip", validation_stage=ValidationStage.UNVERIFIED)
+    reader = FakeReader(GOOD)
+
+    stats, pauses = run(db_session, reader, trip)
+
+    assert stats.validated == 1
+    assert source.validation_stage is ValidationStage.V3
+    # validated, then not collected again in the same run: its first collection waits 6 hours
+    assert reader.visited == [source.endpoint_url] and reader.finished == 1
+    runtime = db_session.get(SourceRuntime, source.id)
+    assert runtime is not None and runtime.next_due_at == NOW + timedelta(hours=6)
+
+
+def test_collects_due_sources_one_visit_at_a_time(db_session: Session, trip: EgoTrip) -> None:
+    first, second = add_host(db_session, "a"), add_host(db_session, "b")
+    reader = FakeReader(GOOD)
+
+    stats, pauses = run(db_session, reader, trip)
+
+    assert stats.collected == 2 and stats.outcomes == {"success": 2}
+    assert sorted(reader.visited) == sorted([first.endpoint_url, second.endpoint_url])
+    assert pauses == [90.0]  # a pause between visits, none before the first
+    assert reader.finished == 1
+
+
+def test_never_visits_more_than_the_limit(db_session: Session, trip: EgoTrip) -> None:
+    for slug in ("a", "b", "c", "d"):
+        add_host(db_session, slug)
+    reader = FakeReader(GOOD)
+
+    stats, _ = run(db_session, reader, trip, limit=3)
+
+    assert len(reader.visited) == 3 and stats.collected == 3
+
+
+def test_a_tripped_account_skips_the_whole_run(db_session: Session, trip: EgoTrip) -> None:
+    add_host(db_session, "a")
+    trip.trip("checkpoint seen")
+    reader = FakeReader(GOOD)
+
+    stats, _ = run(db_session, reader, trip)
+
+    assert stats.skipped == "tripped: checkpoint seen"
+    assert reader.visited == [] and reader.finished == 0
+
+
+def test_a_login_wall_stops_the_rest_of_the_run(db_session: Session, trip: EgoTrip) -> None:
+    add_host(db_session, "a")
+    add_host(db_session, "b")
+    reader = FakeReader(LOGIN)
+
+    stats, _ = run(db_session, reader, trip)
+
+    assert len(reader.visited) == 1
+    assert trip.active() is not None
+    assert stats.outcomes == {"account_blocked": 1}
+
+
+def test_without_budget_nothing_is_visited(db_session: Session, trip: EgoTrip) -> None:
+    add_host(db_session, "new", validation_stage=ValidationStage.UNVERIFIED)
+    add_host(db_session, "due")
+    reader = FakeReader(GOOD)
+
+    stats, _ = run(db_session, reader, trip, gate=FakeGate(allow=False))
+
+    assert reader.visited == []
+    assert stats.deferred == 1 and stats.outcomes == {"provider_budget": 1}
+
+
+def test_container_sources_are_never_touched(db_session: Session, trip: EgoTrip) -> None:
+    feed = build_source(key="feed", validation_stage=ValidationStage.V3)
+    db_session.add(feed)
+    db_session.flush()
+    reader = FakeReader(GOOD)
+
+    stats, _ = run(db_session, reader, trip)
+
+    assert reader.visited == [] and stats.collected == 0
+    assert db_session.get(SourceRuntime, feed.id) is None
+
+
+def test_alerts_once_a_day_when_nothing_succeeded_for_a_day(
+    db_session: Session, redis_client: redis.Redis, alerts: list
+) -> None:
+    source = add_host(db_session, "a", status=SourceStatus.CANDIDATE)
+    db_session.add(
+        SourceRuntime(
+            source_id=source.id,
+            next_due_at=NOW,
+            interval_seconds=21600,
+            last_success_at=NOW - timedelta(hours=25),
+        )
+    )
+    db_session.flush()
+    notify = lambda title, message: alerts.append((title, message))  # noqa: E731
+
+    assert stale_alert(db_session, now=NOW, client=redis_client, notify=notify)
+    assert not stale_alert(db_session, now=NOW, client=redis_client, notify=notify)
+    assert len(alerts) == 1 and redis_client.ttl(STALE_KEY) > 0
+
+
+def test_no_alert_while_collection_is_recent(
+    db_session: Session, redis_client: redis.Redis, alerts: list
+) -> None:
+    source = add_host(db_session, "a")
+    db_session.add(
+        SourceRuntime(
+            source_id=source.id,
+            next_due_at=NOW,
+            interval_seconds=21600,
+            last_success_at=NOW - timedelta(hours=2),
+        )
+    )
+    db_session.flush()
+
+    assert not stale_alert(
+        db_session, now=NOW, client=redis_client, notify=lambda t, m: alerts.append((t, m))
+    )
+
+
+def test_climbs_at_most_one_candidate_per_run(db_session: Session, trip: EgoTrip) -> None:
+    first = add_host(db_session, "n1", validation_stage=ValidationStage.UNVERIFIED)
+    second = add_host(db_session, "n2", validation_stage=ValidationStage.UNVERIFIED)
+    reader = FakeReader(GOOD)
+
+    stats, _ = run(db_session, reader, trip)
+
+    assert stats.validated == 1
+    stages = {first.validation_stage, second.validation_stage}
+    assert ValidationStage.UNVERIFIED in stages
