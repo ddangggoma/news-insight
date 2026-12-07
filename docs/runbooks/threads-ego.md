@@ -12,8 +12,12 @@
 
 ## 2. 켜기
 1. live `.env`에 `THREADS_EGO_ENABLED=true`.
-2. launchd 등록:
+2. launchd 등록 (`NEWS_INSIGHT-live`에서 실행, dev 트리 경로를 넣지 않는다. 다시 해도 된다):
    ```bash
+   cd /Users/ggoma/WorkSpace/NEWS_INSIGHT-live
+   command -v uv ego-browser   # 둘 다 아래 __PATH__ 안에 있어야 한다
+   mkdir -p ops/logs           # launchd는 로그 폴더를 만들지 않는다
+   launchctl unload ~/Library/LaunchAgents/com.newsinsight.threads-ego.plist 2>/dev/null || true
    sed -e "s#__REPO__#/Users/ggoma/WorkSpace/NEWS_INSIGHT-live#g" \
        -e "s#__PATH__#$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin#g" \
        ops/launchd/com.newsinsight.threads-ego.plist.template > ~/Library/LaunchAgents/com.newsinsight.threads-ego.plist
