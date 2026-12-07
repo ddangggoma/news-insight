@@ -6,15 +6,19 @@ from typing import Any
 import httpx
 import pytest
 import redis
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from news_insight.collect.ego import EgoPage, EgoTrip
+from news_insight.collect.contracts import CollectorError
+from news_insight.collect.ego import UNAVAILABLE_RETRY, EgoPage, EgoTrip, EgoUnavailable
 from news_insight.collect.host import STALE_KEY, run_host, stale_alert
-from news_insight.collect.models import FetchRun, SourceRuntime
+from news_insight.collect.models import DeadLetter, FetchOutcome, FetchRun, SourceRuntime
+from news_insight.collect.registry import HOST_METHODS
+from news_insight.collect.service import collect_source
+from news_insight.scheduling.providers import EGO_THREADS
 from news_insight.sources.enums import AccessMethod, SourceStatus, ValidationStage
 from news_insight.sources.models import Source
-from tests.collect.test_service import Budget, FakeGate
+from tests.collect.test_service import Budget, FakeGate, StubCollector
 from tests.collect.test_threads import NOW, block, post
 from tests.factories import build_source
 from tests.helpers import mock_fetcher
@@ -333,3 +337,132 @@ def test_an_unexpected_error_in_a_climb_does_not_block_collection(
 
     assert stats.errors == 1 and stats.validated == 0
     assert stats.collected == 1
+
+
+class UnavailableReader(FakeReader):
+    """ego lite is down: every visit ends `unavailable`."""
+
+    def visit(self, url: str) -> EgoPage:
+        self.visited.append(url)
+        raise EgoUnavailable("ego-browser not found")
+
+
+def test_unavailable_stops_the_collect_run_and_backs_off_the_browser(
+    db_session: Session, trip: EgoTrip
+) -> None:
+    for slug in ("a", "b", "c"):
+        add_host(db_session, slug)
+    reader = UnavailableReader(GOOD)
+    gate = FakeGate()
+
+    stats, _ = run(db_session, reader, trip, gate=gate)
+
+    assert len(reader.visited) == 1
+    assert stats.outcomes == {"unavailable": 1}
+    assert gate.backed_off == [(EGO_THREADS, UNAVAILABLE_RETRY)]
+    assert trip.active() is None
+
+
+def test_unavailable_during_a_climb_stops_the_run_and_backs_off(
+    db_session: Session, trip: EgoTrip
+) -> None:
+    add_host(db_session, "new", validation_stage=ValidationStage.UNVERIFIED)
+    add_host(db_session, "due")
+    reader = UnavailableReader(GOOD)
+    gate = FakeGate()
+
+    stats, _ = run(db_session, reader, trip, gate=gate)
+
+    assert len(reader.visited) == 1
+    assert stats.collected == 0
+    assert gate.backed_off == [(EGO_THREADS, UNAVAILABLE_RETRY)]
+
+
+def failing_collect(session: Session, source: Source, code: str, now: Any, **extra: Any):
+    stub = StubCollector(CollectorError(code, "browser trouble", retryable=True, retry_after=600))
+    return collect_source(
+        session,
+        source,
+        fetcher=html_fetcher(),
+        limiter=Budget(),
+        now=now,
+        collector_factory=lambda method, _fetcher: stub,
+        **extra,
+    )
+
+
+def test_a_host_source_never_dead_letters_or_pauses_on_browser_failures(
+    db_session: Session,
+) -> None:
+    source = add_host(db_session, "a")
+    codes = ["unavailable"] * 6 + ["account_blocked", "unavailable", "account_blocked"]
+    for step, code in enumerate(codes):
+        done = failing_collect(
+            db_session, source, code, NOW + timedelta(days=step), allow_methods=HOST_METHODS
+        )
+        assert done.error_code == code and done.outcome is FetchOutcome.FAILED
+    assert db_session.scalar(select(func.count()).select_from(DeadLetter)) == 0
+    assert source.status is SourceStatus.CANDIDATE
+    runtime = db_session.get(SourceRuntime, source.id)
+    assert runtime is not None and runtime.consecutive_failures == 0
+    assert runtime.next_due_at > NOW + timedelta(days=len(codes) - 1)
+
+
+def test_a_container_source_still_dead_letters_after_repeated_unavailable(
+    db_session: Session,
+) -> None:
+    source = build_source(key="feed-x", validation_stage=ValidationStage.V3)
+    db_session.add(source)
+    db_session.flush()
+    for step in range(8):
+        failing_collect(db_session, source, "unavailable", NOW + timedelta(days=step))
+    assert db_session.scalar(select(func.count()).select_from(DeadLetter)) >= 1
+
+
+def break_trip(trip: EgoTrip, monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(reason: str) -> None:
+        raise redis.ConnectionError("down")
+
+    monkeypatch.setattr(trip, "trip", broken)
+
+
+def test_a_failing_trip_write_stops_the_collect_run(
+    db_session: Session, trip: EgoTrip, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for slug in ("a", "b", "c"):
+        add_host(db_session, slug)
+    reader = FakeReader(LOGIN)
+    break_trip(trip, monkeypatch)
+
+    stats, _ = run(db_session, reader, trip, gate=TokenGate(10))
+
+    assert len(reader.visited) == 1 and stats.errors == 1
+
+
+def test_a_failing_trip_write_during_a_climb_stops_the_run(
+    db_session: Session, trip: EgoTrip, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    add_host(db_session, "new", validation_stage=ValidationStage.UNVERIFIED)
+    add_host(db_session, "due")
+    reader = FakeReader(LOGIN)
+    break_trip(trip, monkeypatch)
+
+    stats, _ = run(db_session, reader, trip, gate=TokenGate(10))
+
+    assert len(reader.visited) == 1 and stats.collected == 0
+
+
+def test_finish_is_skipped_when_the_browser_was_never_used(
+    db_session: Session, trip: EgoTrip
+) -> None:
+    # a climb takes a visit slot, but stops at V1 (no page read) when the terms check fails
+    add_host(db_session, "new", validation_stage=ValidationStage.UNVERIFIED)
+    reader = FakeReader(GOOD)
+
+    def refuse(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(403)
+
+    stats, _ = run(db_session, reader, trip, fetcher=mock_fetcher(refuse))
+
+    assert stats.validated == 1
+    assert reader.visited == [] and reader.finished == 0

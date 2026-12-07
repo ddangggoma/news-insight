@@ -305,7 +305,10 @@ HARNESS = """
 const calls = [];
 const state = JSON.parse(process.env.NI_FAKE);
 const page = {
-  async goto(url) { calls.push(["goto", url]); },
+  async goto(url) {
+    calls.push(["goto", url]);
+    if (state.gotoFails) throw new Error("net::ERR_FAILED");
+  },
   async waitForFunction() {},
   async evaluate(fn, arg) {
     globalThis.location = { href: state.url };
@@ -324,7 +327,7 @@ const task = (id) => ({
   finish: async () => { calls.push(["finish", id]); },
 });
 globalThis.ego = {
-  listProfiles: async () => ({ profiles: state.profiles }),
+  listProfiles: async () => (state.bareProfiles ? state.profiles : { profiles: state.profiles }),
   createTaskSpace: async (name, profileId) => {
     calls.push(["create", name, profileId]);
     return { id: 99 };
@@ -347,6 +350,8 @@ def run_script(
     space_id: int | str | None = 7,
     text: str = "hello",
     no_space_id: bool = False,
+    goto_fails: bool = False,
+    bare_profiles: bool = False,
 ) -> tuple[dict, list]:
     payload = {
         "action": action,
@@ -365,6 +370,8 @@ def run_script(
         "url": SEARCH,
         "text": text,
         "noSpaceId": no_space_id,
+        "gotoFails": goto_fails,
+        "bareProfiles": bare_profiles,
     }
     code = HARNESS + SCRIPT.replace("__INPUT__", json.dumps(payload)) + EPILOGUE
     out = subprocess.run(
@@ -526,3 +533,69 @@ def test_finish_never_raises_even_if_redis_does(tmp_path: Path) -> None:
     )
 
     reader.finish()
+
+
+@needs_node
+def test_script_finishes_a_space_it_created_when_the_visit_then_fails() -> None:
+    result, calls = run_script(spaces=[], goto_fails=True)
+
+    assert result["error"] == "script_failed" and result["space_id"] == 99
+    assert ["create", "news-insight threads", "p1"] in calls
+    assert ["finish", 99] in calls
+
+
+@needs_node
+def test_script_leaves_a_saved_space_alone_when_the_visit_fails() -> None:
+    result, calls = run_script(goto_fails=True)  # reuses saved space 7, created nothing
+
+    assert result["error"] == "script_failed"
+    assert not any(c[0] == "finish" for c in calls)
+
+
+@needs_node
+def test_script_accepts_a_bare_profile_array() -> None:
+    result, calls = run_script(spaces=[], bare_profiles=True)
+
+    assert result["space_id"] == 99 and ["create", "news-insight threads", "p1"] in calls
+
+
+def test_a_space_id_in_an_error_result_is_saved(tmp_path: Path) -> None:
+    answer = {"error": "script_failed", "message": "boom", "space_id": 99}
+    reader = runner(tmp_path, fake_ego(tmp_path, answer))
+
+    with pytest.raises(EgoUnavailable):
+        reader.visit(SEARCH)
+
+    assert json.loads((tmp_path / "state" / "ego-threads.json").read_text()) == {"space_id": 99}
+
+
+def test_a_bad_space_id_in_an_error_result_is_not_saved(tmp_path: Path) -> None:
+    answer = {"error": "script_failed", "message": "boom", "space_id": True}
+    reader = runner(tmp_path, fake_ego(tmp_path, answer))
+
+    with pytest.raises(EgoUnavailable):
+        reader.visit(SEARCH)
+
+    assert not (tmp_path / "state" / "ego-threads.json").exists()
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://evil.example/search?q=x",
+        "https://www.threads.com.evil.example/search?q=x",
+        "https://threads.net/search?q=x",
+        "http://localhost/search",
+    ],
+)
+def test_a_foreign_endpoint_is_refused_without_a_visit(
+    tmp_path: Path, trip: EgoTrip, url: str
+) -> None:
+    binary = fake_ego(tmp_path, page_answer())
+    context = CollectContext(endpoint_url=url, config={"mode": "threads"}, now=NOW)
+
+    with pytest.raises(CollectorError) as caught:
+        EgoThreadsCollector(runner(tmp_path, binary), trip).collect(context)
+
+    assert caught.value.code == "config_error" and not caught.value.retryable
+    assert not (tmp_path / "stdin.js").exists()

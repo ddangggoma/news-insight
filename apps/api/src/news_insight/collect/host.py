@@ -18,7 +18,14 @@ from sqlalchemy.orm import Session
 
 from news_insight.collect.contracts import Collector
 from news_insight.collect.dispatch import claim_due_sources
-from news_insight.collect.ego import EgoThreadsCollector, EgoTrip, Notify, PageReader
+from news_insight.collect.ego import (
+    UNAVAILABLE_RETRY,
+    EgoPage,
+    EgoThreadsCollector,
+    EgoTrip,
+    Notify,
+    PageReader,
+)
 from news_insight.collect.models import SourceRuntime
 from news_insight.collect.registry import HOST_METHODS
 from news_insight.collect.service import collect_source, ensure_runtime
@@ -41,6 +48,38 @@ PAUSE_SECONDS = (60.0, 120.0)
 OUT_OF_BUDGET = frozenset({"provider_budget", "provider_backoff"})
 STALE_AFTER = timedelta(hours=24)
 STALE_KEY = "ego:threads:stale-alert"
+
+
+class _TripGuard:
+    """Remembers that a trip was attempted, even when Redis failed to store it: the run then
+    stops instead of visiting the next source with an account that needs a person."""
+
+    def __init__(self, trip: EgoTrip) -> None:
+        self._trip = trip
+        self.attempted = False
+
+    def active(self) -> str | None:
+        return self._trip.active()
+
+    def trip(self, reason: str) -> None:
+        self.attempted = True
+        self._trip.trip(reason)
+
+
+class _CountingReader:
+    """Counts real browser visits, so a climb that stopped before V3 does not launch ego
+    just to close its space."""
+
+    def __init__(self, reader: PageReader) -> None:
+        self._reader = reader
+        self.visits = 0
+
+    def visit(self, url: str) -> EgoPage:
+        self.visits += 1
+        return self._reader.visit(url)
+
+    def finish(self) -> None:
+        self._reader.finish()
 
 
 @dataclass
@@ -73,10 +112,22 @@ def run_host(
         stats.skipped = f"tripped: {stopped}"
         return stats
 
+    guard = _TripGuard(trip)
+    counted = _CountingReader(reader)
+
     def browser(_method: AccessMethod, _fetcher: SafeFetcher) -> Collector:
-        return EgoThreadsCollector(reader, trip)
+        return EgoThreadsCollector(counted, guard)
+
+    def halted() -> bool:
+        return guard.attempted or trip.active() is not None
+
+    def browser_down() -> None:
+        # ego lite is down or its API drifted: every other source would hit the same wall
+        gate.back_off(EGO_THREADS, UNAVAILABLE_RETRY)
+        stats.skipped = stats.skipped or "browser unavailable"
 
     visits = 0
+    down = False
 
     def pace() -> None:
         nonlocal visits
@@ -90,7 +141,7 @@ def run_host(
             per_run = min(limit, provider(EGO_THREADS).validate_per_batch)
             candidates = due_candidates(session, now=now, limit=per_run, host=True)
         for source_id in candidates:
-            if visits >= limit or trip.active() is not None:
+            if visits >= limit or halted():
                 break
             if gate.backoff_seconds(EGO_THREADS) or not gate.try_acquire(EGO_THREADS):
                 stats.deferred += 1
@@ -101,8 +152,12 @@ def run_host(
                     source = session.get(Source, source_id)
                     if source is None:
                         continue
-                    climb(session, source, fetcher=fetcher, now=now, collector_factory=browser)
+                    events = climb(
+                        session, source, fetcher=fetcher, now=now, collector_factory=browser
+                    )
                     stats.validated += 1
+                    if any(event.metrics.get("error") == "unavailable" for event in events):
+                        down = True
                     if source.validation_stage is ValidationStage.V3:
                         # the V3 check just read the page: the first collection waits a full
                         # interval instead of visiting it again minutes later
@@ -113,12 +168,16 @@ def run_host(
             except Exception:  # noqa: BLE001 - one broken candidate must not stop the run
                 logger.exception("host climb failed for source %s", source_id)
                 stats.errors += 1
+            if down:
+                break
+        if down:
+            browser_down()
         remaining = limit - visits
-        if remaining > 0 and trip.active() is None:
+        if remaining > 0 and not down and not halted():
             with open_session() as session:
                 due = claim_due_sources(session, now, limit=remaining, methods=HOST_METHODS)
             for source_id in due:
-                if trip.active() is not None:
+                if halted():
                     break
                 try:
                     with open_session() as session:
@@ -144,12 +203,15 @@ def run_host(
                     logger.exception("host collection failed for source %s", source_id)
                     stats.errors += 1
                     continue
+                if key == "unavailable":
+                    browser_down()
+                    break
                 if key in OUT_OF_BUDGET:
                     # every remaining source shares the ego:threads budget and back-off
                     break
     finally:
-        if visits:
-            reader.finish()
+        if counted.visits:
+            counted.finish()
     return stats
 
 

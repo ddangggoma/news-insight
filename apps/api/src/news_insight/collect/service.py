@@ -10,7 +10,12 @@ from sqlalchemy.orm import Session
 from news_insight.collect.context import collect_context
 from news_insight.collect.contracts import CollectorError
 from news_insight.collect.models import DeadLetter, FetchOutcome, FetchRun, SourceRuntime
-from news_insight.collect.registry import SUPPORTED_METHODS, CollectorFactory, collector_for
+from news_insight.collect.registry import (
+    HOST_METHODS,
+    SUPPORTED_METHODS,
+    CollectorFactory,
+    collector_for,
+)
 from news_insight.content.ingest import IngestStats, ingest_items
 from news_insight.content.models import Item
 from news_insight.net.safe_fetch import SafeFetcher
@@ -33,6 +38,12 @@ LOCAL_RATE_LIMIT_DELAY = timedelta(seconds=60)
 MESSAGE_LIMIT = 2000
 log = logging.getLogger(__name__)
 PAUSING_CODES = frozenset({"selector_drift", "config_error"})
+# The host browser's own trouble (ego lite down, the Threads account needing a person) says
+# nothing about a source: for a host-browser source it only delays the next try, with no
+# retry count, dead letter or pause (a night's outage would pause all 24 for good, because
+# `unavailable` is not a transient pause code). collect/host.py backs the browser off and
+# stops the run; the 7-day trip (collect/ego.py) stops account_blocked.
+BROWSER_CODES = frozenset({"unavailable", "account_blocked"})
 # A wrong content type is often a temporary maintenance or consent page: two strikes, not one.
 SECOND_STRIKE_CODES = frozenset({"blocked_mime"})
 MAX_RETRY_AFTER = timedelta(hours=24)
@@ -241,6 +252,12 @@ def _handle_failure(
     run.outcome = FetchOutcome.FAILED
     run.http_status = exc.status_code
     run.error_message = message
+    if source.access_method in HOST_METHODS and exc.code in BROWSER_CODES:
+        delay = timedelta(seconds=retry_delay(1))
+        if exc.retry_after:
+            delay = max(delay, min(timedelta(seconds=exc.retry_after), MAX_RETRY_AFTER))
+        runtime.next_due_at = now + delay
+        return _finish(session, run, now, error_code=exc.code)
     pauses = exc.code in PAUSING_CODES or (
         exc.code.startswith("blocked_") and exc.code not in SECOND_STRIKE_CODES
     )

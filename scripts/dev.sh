@@ -148,7 +148,7 @@ cards()         {
 # 2026-12-07 pilot: Threads keyword searches the logged-out crawl finds empty, read through ego
 # lite in a dedicated profile (collect/ego.py). Does nothing unless THREADS_EGO_ENABLED=true.
 threads_ego()   {
-  rotate threads-ego
+  rotate threads-ego; env_check
   (cd "$API" && uv run --env-file "$ROOT/.env" news-insight collect host)
 }
 # Trend reports readers request (plan 17 R1), launchd every minute: the Claude CLI is logged in

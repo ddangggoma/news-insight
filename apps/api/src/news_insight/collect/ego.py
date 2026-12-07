@@ -48,6 +48,7 @@ WALL_MARKERS = (
     "로그인하여 계속",
 )
 HUMAN_ERRORS = frozenset({"needs_user", "profile_missing"})
+ALLOWED_HOSTS = frozenset({"www.threads.com", "threads.com"})
 MAX_BLOCKS = 20
 MAX_CHARS = 5_000_000
 
@@ -62,7 +63,11 @@ const HUMAN_OWNERS = ["user", "agentDelegatedToUser"];
 // The one dedicated profile, or null when it is gone or ambiguous.
 async function pilotProfile() {
   const listed = await ego.listProfiles();
-  const matches = ((listed && listed.profiles) || []).filter((p) => p?.name === INPUT.profile);
+  // listProfiles() may return {profiles: [...]} or a bare array: accept both
+  const profiles = Array.isArray(listed) ? listed : (listed && listed.profiles) || [];
+  const matches = (Array.isArray(profiles) ? profiles : []).filter(
+    (p) => p?.name === INPUT.profile,
+  );
   // a profile without an id cannot be pinned: createTaskSpace(name, undefined) might fall back
   // to the default profile, so it counts as missing
   const found = matches.length === 1 && matches[0].id != null ? matches[0] : null;
@@ -85,16 +90,21 @@ async function ownSpace(profile) {
   return await taskSpace(entry.id);
 }
 
+// The space this run created, if any: ours by construction, so a failing visit closes it
+// instead of leaving an orphan with a Threads tab open.
+let createdId = null;
+let createdTask = null;
+
 async function visit() {
   const { profile, matches } = await pilotProfile();
   if (profile === null) return { error: "profile_missing", matches };
-  let createdId = null;
   let task = await ownSpace(profile);
   if (task === "user") return { error: "needs_user" };
   if (task === null) {
     const created = await ego.createTaskSpace(INPUT.space_name, profile.id);
-    task = await taskSpace(created.id);
     createdId = created.id;
+    task = await taskSpace(created.id);
+    createdTask = task;
   }
   const page = (await task.pages())[0] ?? (await task.newPage());
   await page.goto(INPUT.url, { timeout: 45000 });
@@ -146,10 +156,17 @@ async function finish() {
 try {
   report(INPUT.action === "finish" ? await finish() : await visit());
 } catch (error) {
+  if (createdId !== null) {
+    try {
+      const task = createdTask ?? (await taskSpace(createdId));
+      await task.finish({ keep: [] });
+    } catch {}
+  }
   report({
     error: "script_failed",
     code: error && error.code ? String(error.code) : null,
     message: String((error && error.message) || error).slice(0, 300),
+    ...(createdId !== null ? { space_id: createdId } : {}),
   });
 }
 """
@@ -172,6 +189,12 @@ class EgoNeedsHuman(Exception):
 
 class EgoUnavailable(Exception):
     """The browser could not be reached this time: retry later."""
+
+
+class TripSwitch(Protocol):
+    def active(self) -> str | None: ...
+
+    def trip(self, reason: str) -> None: ...
 
 
 class PageReader(Protocol):
@@ -217,17 +240,18 @@ class EgoRunner:
 
     def visit(self, url: str) -> EgoPage:
         answer = self._call({"action": "visit", "url": url})
-        error = answer.get("error")
-        if error:
-            code = answer.get("code")
-            label = f"{error} ({code})" if code else str(error)
-            raise EgoUnavailable(f"{label}: {answer.get('message') or ''}".strip())
+        # a failing visit still reports the space it created: save it, so it is reused or closed
         space = answer.get("space_id")
         if _valid_space(space):
             try:
                 self._save_space(space)
             except OSError as exc:
                 logger.warning("ego space id not saved, the next run makes a new space: %s", exc)
+        error = answer.get("error")
+        if error:
+            code = answer.get("code")
+            label = f"{error} ({code})" if code else str(error)
+            raise EgoUnavailable(f"{label}: {answer.get('message') or ''}".strip())
         blocks = [text for text in answer.get("blocks") or [] if isinstance(text, str)]
         return EgoPage(
             url=str(answer.get("url") or ""),
@@ -346,10 +370,18 @@ def blocked_reason(page: EgoPage) -> str | None:
 
 
 class EgoThreadsCollector:
-    def __init__(self, reader: PageReader, trip: EgoTrip) -> None:
+    def __init__(self, reader: PageReader, trip: TripSwitch) -> None:
         self._reader, self._trip = reader, trip
 
     def collect(self, context: CollectContext) -> CollectResult:
+        host = (urlsplit(context.endpoint_url).hostname or "").lower()
+        if host not in ALLOWED_HOSTS:
+            # the logged-in browser only ever opens Threads: never a URL from anywhere else
+            raise CollectorError(
+                "config_error",
+                f"ego only reads threads.com, not {host or 'no host'}",
+                retryable=False,
+            )
         stopped = self._trip.active()
         if stopped is not None:
             raise self._blocked(f"stopped: {stopped}")
@@ -374,6 +406,7 @@ class EgoThreadsCollector:
 
     @staticmethod
     def _blocked(reason: str) -> CollectorError:
-        # retryable so a tripped account never dead-letters or pauses the sources; the trip
-        # itself keeps every host run from trying again for 7 days
+        # retryable, and collect_source (collect/service.py) never dead-letters or pauses a
+        # host-browser source for this code; the trip itself keeps every host run from
+        # visiting again for 7 days
         return CollectorError("account_blocked", reason, retryable=True, retry_after=TRIP_SECONDS)

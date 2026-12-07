@@ -174,3 +174,14 @@ def test_collect_host_builds_the_runner_with_the_trip_and_prints_the_summary(
     assert built["profile"] == "news-insight-threads" and built["limit"] == 2
     assert "validated=2 collected=1 deferred=3 errors=4" in result.output
     assert "outcomes=ok:1" in result.output
+
+
+@pytest.mark.parametrize("limit", ["0", "4", "-1"])
+def test_collect_host_limit_is_bounded_to_one_through_three(
+    monkeypatch: pytest.MonkeyPatch, limit: str
+) -> None:
+    monkeypatch.setattr(cli, "get_settings", lambda: pytest.fail("settings are not needed"))
+
+    result = runner.invoke(cli.app, ["collect", "host", "--limit", limit])
+
+    assert result.exit_code == 2

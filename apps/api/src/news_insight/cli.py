@@ -507,7 +507,9 @@ def collect_status() -> None:
 
 @collect_app.command("host")
 def collect_host(
-    limit: Annotated[int, typer.Option(help="Browser visits at most in this run")] = 3,
+    limit: Annotated[
+        int, typer.Option(min=1, max=3, help="Browser visits at most in this run")
+    ] = 3,
     reset_trip: Annotated[
         bool, typer.Option("--reset-trip", help="Lift the 7-day stop after checking the account")
     ] = False,
