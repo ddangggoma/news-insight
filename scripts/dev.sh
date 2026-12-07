@@ -145,6 +145,12 @@ cards()         {
   (cd "$API" && LM_STUDIO_URL=http://127.0.0.1:1234 uv run --env-file "$ROOT/.env" news-insight stories semantic) \
     || echo "stories semantic skipped (LM Studio or Antigravity unavailable)" >&2
 }
+# 2026-12-07 pilot: Threads keyword searches the logged-out crawl finds empty, read through ego
+# lite in a dedicated profile (collect/ego.py). Does nothing unless THREADS_EGO_ENABLED=true.
+threads_ego()   {
+  rotate threads-ego
+  (cd "$API" && uv run --env-file "$ROOT/.env" news-insight collect host)
+}
 # Trend reports readers request (plan 17 R1), launchd every minute: the Claude CLI is logged in
 # here, and LM Studio (bge-m3 for meaning search) is reached on localhost. Quiet when the queue is empty.
 reports()       {
@@ -165,7 +171,7 @@ verify() {
   printf '\nverify: all checks passed\n'
 }
 
-COMMANDS="up down logs db migrate api-dev web-dev api-test api-lint web-test web-check compose-check alembic-check verify web-e2e radar-qa create-admin digest cards reports sources-seed logs-report audit"
+COMMANDS="up down logs db migrate api-dev web-dev api-test api-lint web-test web-check compose-check alembic-check verify web-e2e radar-qa create-admin digest cards threads-ego reports sources-seed logs-report audit"
 
 usage() {
   echo "usage: scripts/dev.sh <command>"

@@ -113,3 +113,64 @@ def test_sources_pause_and_resume(db_session: Session) -> None:
     assert paused.exit_code == 0 and "paused (maintenance)" in paused.output
     assert status_while_paused is SourceStatus.PAUSED
     assert resumed.exit_code == 0 and source.status is SourceStatus.CANDIDATE
+
+
+def test_collect_host_does_nothing_while_the_pilot_is_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    from news_insight.config import Settings
+
+    monkeypatch.setattr(cli, "get_settings", lambda: Settings(_env_file=None))
+    monkeypatch.setattr(cli, "get_redis", lambda: pytest.fail("redis is not needed"))
+
+    result = runner.invoke(cli.app, ["collect", "host"])
+
+    assert result.exit_code == 0
+    assert "skipped: THREADS_EGO_ENABLED is off" in result.output
+
+
+def test_collect_host_reset_trip_lifts_the_stop(
+    monkeypatch: pytest.MonkeyPatch, redis_client
+) -> None:
+    from news_insight.collect.ego import TRIP_KEY
+    from news_insight.config import Settings
+
+    redis_client.set(TRIP_KEY, "checkpoint seen")
+    monkeypatch.setattr(cli, "get_settings", lambda: Settings(_env_file=None))
+    monkeypatch.setattr(cli, "get_redis", lambda: redis_client)
+
+    result = runner.invoke(cli.app, ["collect", "host", "--reset-trip"])
+
+    assert result.exit_code == 0 and "ego trip cleared" in result.output
+    assert redis_client.get(TRIP_KEY) is None
+
+
+def test_collect_host_builds_the_runner_with_the_trip_and_prints_the_summary(
+    monkeypatch: pytest.MonkeyPatch, redis_client
+) -> None:
+    from news_insight.collect import ego, host
+    from news_insight.config import Settings
+
+    built: dict[str, Any] = {}
+
+    class FakeRunner:
+        def __init__(self, **kwargs: Any) -> None:
+            built.update(kwargs)
+
+    def fake_run_host(open_session: Any, **kwargs: Any) -> host.HostStats:
+        built["limit"] = kwargs["limit"]
+        return host.HostStats(validated=2, collected=1, deferred=3, errors=4, outcomes={"ok": 1})
+
+    monkeypatch.setattr(
+        cli, "get_settings", lambda: Settings(_env_file=None, threads_ego_enabled=True)
+    )
+    monkeypatch.setattr(cli, "get_redis", lambda: redis_client)
+    monkeypatch.setattr(ego, "EgoRunner", FakeRunner)
+    monkeypatch.setattr(host, "run_host", fake_run_host)
+    monkeypatch.setattr(host, "stale_alert", lambda *a, **k: False)
+
+    result = runner.invoke(cli.app, ["collect", "host", "--limit", "2"])
+
+    assert result.exit_code == 0, result.output
+    assert isinstance(built["trip"], ego.EgoTrip)
+    assert built["profile"] == "news-insight-threads" and built["limit"] == 2
+    assert "validated=2 collected=1 deferred=3 errors=4" in result.output
+    assert "outcomes=ok:1" in result.output

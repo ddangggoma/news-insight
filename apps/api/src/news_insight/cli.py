@@ -505,6 +505,72 @@ def collect_status() -> None:
     typer.echo("\n".join(lines) if lines else "no sources scheduled yet")
 
 
+@collect_app.command("host")
+def collect_host(
+    limit: Annotated[int, typer.Option(help="Browser visits at most in this run")] = 3,
+    reset_trip: Annotated[
+        bool, typer.Option("--reset-trip", help="Lift the 7-day stop after checking the account")
+    ] = False,
+) -> None:
+    """Host-browser sources (Threads through ego lite): validate and collect a few.
+    launchd runs it every 10 minutes (`scripts/dev.sh threads-ego`)."""
+    settings = get_settings()
+    if not reset_trip and not settings.threads_ego_enabled:
+        typer.echo("skipped: THREADS_EGO_ENABLED is off")
+        return
+
+    from news_insight.buzz.push import Notifier
+    from news_insight.collect.ego import EgoRunner, EgoTrip
+    from news_insight.collect.host import run_host, stale_alert
+    from news_insight.scheduling.providers import ProviderGate
+    from news_insight.scheduling.redis_guards import SourceLock
+
+    client = get_redis()
+    notifier = Notifier(settings)
+
+    def notify(title: str, message: str) -> None:
+        if not notifier.send(title, message, settings.public_base_url):
+            typer.echo(f"alert (no push channel): {title} — {message}", err=True)
+
+    trip = EgoTrip(client, notify)
+    if reset_trip:
+        trip.reset()
+        typer.echo("ego trip cleared")
+        return
+    reader = EgoRunner(
+        binary=Path(settings.ego_browser_bin).expanduser(),
+        profile=settings.ego_profile_name,
+        state_path=Path(settings.ego_state_path).expanduser(),
+        trip=trip,
+    )
+    with SourceLock(client, ttl_seconds=1800, prefix="lock:").hold("collect-host") as acquired:
+        if not acquired:
+            typer.echo("skipped: another host run is going")
+            return
+        with _fetcher() as fetcher:
+            stats = run_host(
+                session_scope,
+                reader=reader,
+                trip=trip,
+                gate=ProviderGate(client),
+                fetcher=fetcher,
+                limiter=_limiter(),
+                now=datetime.now(UTC),
+                limit=limit,
+            )
+        if stats.skipped is None:
+            with session_scope() as session:
+                stats.stale_alert = stale_alert(
+                    session, now=datetime.now(UTC), client=client, notify=notify
+                )
+    outcomes = ",".join(f"{key}:{count}" for key, count in sorted(stats.outcomes.items()))
+    typer.echo(
+        f"skipped={stats.skipped or '-'} validated={stats.validated} "
+        f"collected={stats.collected} deferred={stats.deferred} errors={stats.errors} "
+        f"outcomes={outcomes or '-'} stale_alert={stats.stale_alert}"
+    )
+
+
 @dlq_app.command("list")
 def dlq_list(limit: Annotated[int, typer.Option(help="Maximum entries")] = 50) -> None:
     """List unresolved dead letters, newest first."""
