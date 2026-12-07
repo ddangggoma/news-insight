@@ -8,7 +8,7 @@ from news_insight.collect.context import collect_context, polite_url, provider_h
 from news_insight.collect.contracts import CollectorError, RawItem
 from news_insight.collect.crawler import PARSER_MODES
 from news_insight.collect.macros import expand_macros
-from news_insight.collect.registry import collector_for
+from news_insight.collect.registry import CollectorFactory, collector_for
 from news_insight.net.mime import EXPECTED_MIME, FEED_MIME, HTML_MIME
 from news_insight.net.safe_fetch import FetchError, SafeFetcher
 from news_insight.parsers.feed_probe import MIN_PROBE_ITEMS, probe_feed
@@ -165,8 +165,15 @@ def probe_items(
     )
 
 
-def check_parser(source: Source, fetcher: SafeFetcher, *, now: datetime) -> CheckResult:
-    """V3: one real collection must yield at least three recent, complete, dated items."""
+def check_parser(
+    source: Source,
+    fetcher: SafeFetcher,
+    *,
+    now: datetime,
+    collector_factory: CollectorFactory = collector_for,
+) -> CheckResult:
+    """V3: one real collection must yield at least three recent, complete, dated items. The host
+    passes its browser collector for host-browser sources (collect/host.py)."""
     min_items = max(MIN_PROBE_ITEMS, int(source.config.get("probe_min_items", MIN_PROBE_ITEMS)))
     max_age_days = int(source.config.get("probe_max_age_days", 30))
     if source.access_method is AccessMethod.FEED:
@@ -183,7 +190,7 @@ def check_parser(source: Source, fetcher: SafeFetcher, *, now: datetime) -> Chec
     except (SecretError, ValueError) as exc:
         return CheckResult.from_reasons([str(exc)], {"error": "config"})
     try:
-        result = collector_for(source.access_method, fetcher).collect(context)
+        result = collector_factory(source.access_method, fetcher).collect(context)
     except CollectorError as exc:
         return CheckResult.from_reasons([f"{exc.code}: {exc}"], {"error": exc.code})
     if (

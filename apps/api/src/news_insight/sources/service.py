@@ -5,6 +5,7 @@ from datetime import datetime
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from news_insight.collect.registry import CollectorFactory, collector_for
 from news_insight.net.safe_fetch import SafeFetcher
 from news_insight.sources.auto_policy import AUTO_STORAGE_RIGHT, check_auto_policy
 from news_insight.sources.checks import (
@@ -51,7 +52,12 @@ def get_source(session: Session, key: str) -> Source:
 
 
 def _evaluate(
-    session: Session, source: Source, stage: ValidationStage, fetcher: SafeFetcher, now: datetime
+    session: Session,
+    source: Source,
+    stage: ValidationStage,
+    fetcher: SafeFetcher,
+    now: datetime,
+    collector_factory: CollectorFactory = collector_for,
 ) -> CheckResult:
     if stage is ValidationStage.V0:
         return check_identity(source)
@@ -65,7 +71,7 @@ def _evaluate(
     if stage is ValidationStage.V2:
         return check_network(source, fetcher)
     if stage is ValidationStage.V3:
-        return check_parser(source, fetcher, now=now)
+        return check_parser(source, fetcher, now=now, collector_factory=collector_factory)
     if stage is ValidationStage.V6:
         return check_quota(active_portfolio(session), track=source.track, region=source.region)
     raise StageNotAutomated(
@@ -81,6 +87,7 @@ def run_check(
     *,
     fetcher: SafeFetcher,
     now: datetime,
+    collector_factory: CollectorFactory = collector_for,
 ) -> SourceValidationEvent:
     ensure_next_stage(source, stage)
     if stage not in AUTOMATED_STAGES:
@@ -88,7 +95,7 @@ def run_check(
             f"{stage.value} is judged from collection metrics "
             "(V4: `news-insight sources canary`; V5: Phase 5)"
         )
-    result = _evaluate(session, source, stage, fetcher, now)
+    result = _evaluate(session, source, stage, fetcher, now, collector_factory)
     return record_check(session, source, stage, result)
 
 
@@ -99,12 +106,15 @@ def climb(
     fetcher: SafeFetcher,
     now: datetime,
     until: ValidationStage = ValidationStage.V3,
+    collector_factory: CollectorFactory = collector_for,
 ) -> list[SourceValidationEvent]:
     events: list[SourceValidationEvent] = []
     while (stage := next_stage(source.validation_stage)) is not None and STAGE_ORDER.index(
         stage
     ) <= STAGE_ORDER.index(until):
-        event = run_check(session, source, stage, fetcher=fetcher, now=now)
+        event = run_check(
+            session, source, stage, fetcher=fetcher, now=now, collector_factory=collector_factory
+        )
         events.append(event)
         if event.outcome is ValidationOutcome.FAILED:
             break

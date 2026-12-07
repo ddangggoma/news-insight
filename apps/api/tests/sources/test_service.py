@@ -128,3 +128,29 @@ def test_get_source_and_stage_counts(db_session: Session) -> None:
     counts = stage_counts(db_session)
     assert counts[ValidationStage.UNVERIFIED] == 1
     assert counts[ValidationStage.V2] == 1
+
+
+def test_climb_reaches_v3_through_the_given_collector(db_session: Session) -> None:
+    from tests.sources.test_checks_parser import EGO_NOW, ThreePosts
+
+    source = build_source(
+        key="threads-host",
+        access_method=AccessMethod.HOST_BROWSER,
+        endpoint_url="https://www.threads.com/search?q=AI%20chip&serp_type=default",
+        official_domain="threads.com",
+        validation_stage=ValidationStage.V2,
+        config={"mode": "threads", "probe_max_age_days": 14},
+    )
+    db_session.add(source)
+    db_session.flush()
+
+    with SafeFetcher() as fetcher:
+        climb(
+            db_session,
+            source,
+            fetcher=fetcher,
+            now=EGO_NOW,
+            collector_factory=lambda method, _f: ThreePosts(),
+        )
+
+    assert source.validation_stage is ValidationStage.V3
