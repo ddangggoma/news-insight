@@ -24,6 +24,15 @@ FINANCE = (
 )
 
 
+class _Frozen(datetime):
+    """`datetime.now()` at the seed's NOW: the CLI scans the last 60 days from the real now,
+    so a fixed corpus aged out of the window (failing on main since 2026-12)."""
+
+    @classmethod
+    def now(cls, tz: Any = None) -> "_Frozen":
+        return cls.fromtimestamp(NOW.timestamp(), tz)
+
+
 def fake_chat(seen: list[str]) -> Any:
     def chat(system: str, user: str, schema: dict[str, Any]) -> dict[str, Any]:
         seen.append(user)
@@ -353,6 +362,7 @@ def test_deals_command_fails_when_no_batch_succeeds(
 
     monkeypatch.setattr(cli, "session_scope", scope)
     monkeypatch.setattr(cli, "get_settings", lambda: Settings(_env_file=None, local_models=True))
+    monkeypatch.setattr(cli, "datetime", _Frozen)  # the corpus is seeded around a fixed NOW
     monkeypatch.setattr(extract, "lm_studio_chat", lambda url, model: down)
     result = CliRunner().invoke(cli.app, ["cards", "deals"])
     assert result.exit_code == 1
@@ -377,6 +387,7 @@ def test_a_dry_run_shows_deals_and_writes_nothing(
 
     monkeypatch.setattr(cli, "session_scope", scope)
     monkeypatch.setattr(cli, "get_settings", lambda: Settings(_env_file=None, local_models=True))
+    monkeypatch.setattr(cli, "datetime", _Frozen)  # the corpus is seeded around a fixed NOW
     monkeypatch.setattr(extract, "lm_studio_chat", lambda url, model: fake_chat([]))
     result = CliRunner().invoke(cli.app, ["cards", "deals", "--dry-run"])
     assert result.exit_code == 0, result.output
