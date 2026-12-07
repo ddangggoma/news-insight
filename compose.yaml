@@ -14,6 +14,7 @@ x-python-env: &python-env
   SOURCE_SECRET_NAVER_CLIENT_SECRET: ${SOURCE_SECRET_NAVER_CLIENT_SECRET:-}
   SOURCE_SECRET_EPO_OPS_KEY: ${SOURCE_SECRET_EPO_OPS_KEY:-}
   SOURCE_SECRET_EPO_OPS_SECRET: ${SOURCE_SECRET_EPO_OPS_SECRET:-}
+  SOURCE_SECRET_THREADS_TOKEN: ${SOURCE_SECRET_THREADS_TOKEN:-}
   CONSOLE_API_KEY: ${CONSOLE_API_KEY:?CONSOLE_API_KEY is required}
   PUBLIC_API_KEY: ${PUBLIC_API_KEY:-}
   PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-https://localhost:8700}
@@ -30,6 +31,14 @@ x-python-env: &python-env
   OPS_ALERT_MAIL: ${OPS_ALERT_MAIL:-false}
   OPENALEX_MAILTO: ${OPENALEX_MAILTO:-}
   OPENALEX_API_KEY: ${OPENALEX_API_KEY:-}
+  # community breaking pushes (buzz/push.py, 2026-11-19): the watchdog's ntfy topic and Telegram
+  # chat unless SIGNAL_* name others; SIGNAL_PUSH=false stops them
+  SIGNAL_PUSH: ${SIGNAL_PUSH:-true}
+  SIGNAL_NTFY_SERVER: ${SIGNAL_NTFY_SERVER:-${WATCHDOG_NTFY_SERVER:-https://ntfy.sh}}
+  SIGNAL_NTFY_TOPIC: ${SIGNAL_NTFY_TOPIC:-${WATCHDOG_NTFY_TOPIC:-}}
+  SIGNAL_NTFY_TOKEN: ${SIGNAL_NTFY_TOKEN:-${WATCHDOG_NTFY_TOKEN:-}}
+  SIGNAL_TELEGRAM_BOT_TOKEN: ${SIGNAL_TELEGRAM_BOT_TOKEN:-${WATCHDOG_TELEGRAM_BOT_TOKEN:-}}
+  SIGNAL_TELEGRAM_CHAT_ID: ${SIGNAL_TELEGRAM_CHAT_ID:-${WATCHDOG_TELEGRAM_CHAT_ID:-}}
 
 # every container keeps at most 5 x 20 MB of logs (json-file had no limit)
 x-logging: &logging
@@ -106,6 +115,8 @@ services:
       API_INTERNAL_URL: http://api:8000
       CONSOLE_API_KEY: ${CONSOLE_API_KEY:?CONSOLE_API_KEY is required}
       PUBLIC_API_KEY: ${PUBLIC_API_KEY:-}
+      # shown on the public /privacy page (Threads API app review)
+      PRIVACY_CONTACT_EMAIL: ${PRIVACY_CONTACT_EMAIL:-}
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
       interval: 10s

@@ -342,6 +342,8 @@ def test_deals_command_fails_when_no_batch_succeeds(
     from news_insight.deals import extract
 
     seed_corpus(db_session, FINANCE)
+    # the command scans back from the real clock; the corpus is dated 2026-10-04
+    monkeypatch.setattr(extract, "SCAN_DAYS", 36500)
 
     @contextmanager
     def scope() -> Iterator[Session]:
@@ -369,6 +371,8 @@ def test_a_dry_run_shows_deals_and_writes_nothing(
     from news_insight.deals import extract
 
     seed_corpus(db_session, FINANCE)
+    # the command scans back from the real clock; the corpus is dated 2026-10-04
+    monkeypatch.setattr(extract, "SCAN_DAYS", 36500)
 
     @contextmanager
     def scope() -> Iterator[Session]:

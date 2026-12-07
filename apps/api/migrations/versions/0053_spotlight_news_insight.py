@@ -5,16 +5,16 @@ the writer). `spotlights.news_overview` holds the day's themes and the reader's 
 each pointing at news entries of that day by key. Both are nullable: days published before this
 revision have neither and are shown as they were.
 
-Revision ID: 0051
-Revises: 0050
+Revision ID: 0053
+Revises: 0052
 """
 
 import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision = "0051"
-down_revision = "0050"
+revision = "0053"
+down_revision = "0052"
 branch_labels = None
 depends_on = None
 
