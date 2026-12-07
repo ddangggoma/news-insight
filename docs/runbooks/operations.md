@@ -47,7 +47,7 @@
 3. agy 로그인 만료: 터미널에서 `agy`를 한 번 실행해 로그인합니다.
 4. launchd 상태: `launchctl print gui/$(id -u)/com.newsinsight.cards | grep -E "state|last exit"`. 재등록은 `scripts/install-card-schedule.sh`.
 5. 잠금 파일이 남아 실행을 막으면(비정상 종료 후) 다음 실행이 잠금을 다시 잡습니다. 수동 실행: `scripts/dev.sh cards`.
-6. (2026-12-07부터 로컬 모델을 쓰지 않아 딜 추출·`deals_stalled`·`qwen_unloaded` 점검이 꺼져 있습니다. `LOCAL_MODELS=true`일 때만 아래가 해당됩니다.) 투자·제휴(딜) 추출은 같은 카드 작업 안에서 00:00–06:00 KST에만 로컬 Qwen으로 돕니다. LM Studio는 Mac 재시작 뒤 저절로 뜨지 않아(2026-10-17–27 열흘간 `deals: read=0 … failed_batches=6`), 카드 작업이 서버가 꺼져 있으면 `lms server start`로 깨우고, 밤에 Qwen이 없으면 `~/.local/share/news-insight/qwen_context.py`로 불러옵니다. 모든 배치가 실패하면 `deals: no batch succeeded: …`를 남기고 실패로 끝납니다. 확인: `grep "^deals" ops/logs/cards.log | tail`. 쓰지 않고 시험: `news-insight cards deals --limit 6 --dry-run`. 저장된 딜 재정리(별칭 키·단계 표기·기업가치 금액·환율): `news-insight cards deals-repair`(미리보기) → `--apply`.
+6. (2026-12-07부터 딜 추출은 로컬 Qwen 대신 Antigravity Gemini로 돕니다. 멈추면 `grep "^deals" ops/logs/cards.log | tail`과 `agy -p /usage`를 확인합니다. 아래 LM Studio 설명은 `LOCAL_MODELS=true`일 때만 해당됩니다.) 투자·제휴(딜) 추출은 같은 카드 작업 안에서 00:00–06:00 KST에만 로컬 Qwen으로 돕니다. LM Studio는 Mac 재시작 뒤 저절로 뜨지 않아(2026-10-17–27 열흘간 `deals: read=0 … failed_batches=6`), 카드 작업이 서버가 꺼져 있으면 `lms server start`로 깨우고, 밤에 Qwen이 없으면 `~/.local/share/news-insight/qwen_context.py`로 불러옵니다. 모든 배치가 실패하면 `deals: no batch succeeded: …`를 남기고 실패로 끝납니다. 확인: `grep "^deals" ops/logs/cards.log | tail`. 쓰지 않고 시험: `news-insight cards deals --limit 6 --dry-run`. 저장된 딜 재정리(별칭 키·단계 표기·기업가치 금액·환율): `news-insight cards deals-repair`(미리보기) → `--apply`.
 
 ## 4. DLQ 처리
 

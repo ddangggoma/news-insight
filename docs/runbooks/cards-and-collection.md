@@ -21,7 +21,7 @@ V3 이상 소스를 주기적으로 수집(Canary) ─────────�
 item_cards (한국어 제목·요약 1~3문장·키워드) → 콘솔 "카드 뉴스"
 ```
 
-**로컬 모델(LM Studio) 사용 중단 (2026-12-07):** 카드 우선순위(triage), 카드 임베딩, 질문하기, 의미 기반 스토리 병합, 야간 딜 추출, Qwen 카드 레인은 모두 LM Studio를 부르지 않고 건너뜁니다. 설정 `LOCAL_MODELS`(기본 `false`)가 API와 `scripts/dev.sh cards`를 함께 제어합니다. 다시 쓰려면 `.env`에 `LOCAL_MODELS=true`를 넣고 재배포한 뒤, `~/.local/share/news-insight/disabled/`에 옮겨 둔 `com.newsinsight.qwen-context.plist`를 `~/Library/LaunchAgents/`로 되돌려 `launchctl bootstrap gui/$(id -u)`로 등록합니다.
+**로컬 모델(LM Studio) 사용 중단 (2026-12-07):** 카드 우선순위(triage), 카드 임베딩, 질문하기, 의미 기반 스토리 병합, Qwen 카드 레인은 모두 LM Studio를 부르지 않고 건너뜁니다. 야간 딜 추출은 Qwen 대신 Antigravity(카드와 같은 Gemini 모델, 36건씩 한 번에, 카드와 같은 한도 예비분)로 돕니다. 설정 `LOCAL_MODELS`(기본 `false`)가 API와 `scripts/dev.sh cards`를 함께 제어합니다. 다시 쓰려면 `.env`에 `LOCAL_MODELS=true`를 넣고 재배포한 뒤, `~/.local/share/news-insight/disabled/`에 옮겨 둔 `com.newsinsight.qwen-context.plist`를 `~/Library/LaunchAgents/`로 되돌려 `launchctl bootstrap gui/$(id -u)`로 등록합니다.
 
 ## 2. 처음 한 번 할 일
 
@@ -83,7 +83,7 @@ launchctl bootout gui/$(id -u)/com.newsinsight.cards
 - **카드 내용:** 한국어 제목, 발췌가 있을 때만 요약 1~3문장, 키워드 2~4개, 출처와 원문 링크.
   - 발췌가 없는 항목에 엔진이 요약을 써 오면 버립니다(지어낸 내용 방지).
 - **엔진 선택:**
-  1. Antigravity CLI(`gemini-3.8-flash-low`)로 100건씩 처리합니다.
+  1. Antigravity CLI(`gemini-4-hydrogen-low`, 2026-12-07부터. 그 전에는 `gemini-3.8-flash-low`)로 100건씩 처리합니다.
   2. 배치마다 `agy /usage`로 Gemini 한도를 확인합니다. 주간 남은 한도가 10% 이하이거나 5시간 남은 한도가 2% 이하이면 그 실행을 끝내고 다음 실행(10분 뒤)에 다시 확인합니다. 주간 한도의 90%까지만 카드에 쓰는 셈입니다.
   3. Antigravity가 한도 초과를 내면 실행을 끝냅니다. 일시 오류(구조화 출력 없음 등)는 그 배치만 실패로 두고 같은 실행에서 다시 시도하며, 모든 호출이 실패한 라운드가 두 번 이어지면 실행을 끝냅니다.
   4. (Qwen 대체를 켠 경우) Qwen(LM Studio)이 꺼져 있으면 항목을 대기 상태로 두고, 다음 실행에서 다시 시도합니다.

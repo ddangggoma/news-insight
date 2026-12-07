@@ -1016,23 +1016,43 @@ def cards_deals(
         bool, typer.Option(help="Show what the cards yield; write nothing, mark nothing read")
     ] = False,
 ) -> None:
-    """Extract investments, acquisitions and partnerships with the local Qwen (plan 16 #8)."""
-    from news_insight.deals.extract import lm_studio_chat, scan
+    """Extract investments, acquisitions and partnerships (plan 16 #8): Antigravity Gemini since
+    2026-12-07 (user decision), the local Qwen only with LOCAL_MODELS=true."""
+    from news_insight.cards.engines import AgyEngine, EngineError
+    from news_insight.deals.extract import AGY_BATCH, BATCH, agy_chat, lm_studio_chat, scan
     from news_insight.deals.models import Deal
     from news_insight.public.periods import KST
 
     now = datetime.now(UTC)
     if night and not 0 <= now.astimezone(KST).hour < 6:
-        typer.echo("deals: daytime, skipped (Qwen runs at night only)")
+        typer.echo("deals: daytime, skipped (deals run at night only)")
         return
     settings = get_settings()
-    if not settings.local_models:
-        typer.echo("deals: skipped, local models are off")
-        return
-    chat = lm_studio_chat(settings.lm_studio_url, settings.lm_studio_model)
+    if settings.local_models:
+        chat = lm_studio_chat(settings.lm_studio_url, settings.lm_studio_model)
+        model, batch_size = settings.lm_studio_model, BATCH
+    else:
+        agy = AgyEngine(
+            executable=settings.agy_cli,
+            model=settings.card_agy_model,
+            timeout_seconds=settings.card_timeout_seconds,
+        )
+        try:
+            quota = agy.usage()
+        except EngineError as exc:
+            typer.echo(f"deals: skipped, Antigravity unavailable: {exc}"[:300])
+            return
+        # the cards' reserve: deals never spend what cards would stop at
+        if not quota.usable(
+            min_weekly=settings.card_agy_min_weekly, min_five_hour=settings.card_agy_min_five_hour
+        ):
+            typer.echo(f"deals: skipped, Antigravity at its reserve {quota.as_dict()}")
+            return
+        chat = agy_chat(agy)
+        model, batch_size = settings.card_agy_model, AGY_BATCH
     with session_scope() as session:
         savepoint = session.begin_nested()
-        stats = scan(session, chat, model=settings.lm_studio_model, now=now, limit=limit)
+        stats = scan(session, chat, model=model, now=now, limit=limit, batch_size=batch_size)
         if dry_run:
             for deal in session.scalars(select(Deal).where(Deal.extracted_at == now)):
                 typer.echo(
@@ -1047,7 +1067,8 @@ def cards_deals(
         f"deals: read={stats.read} found={stats.deals} failed_batches={stats.failed_batches}"
     )
     if stats.failed_batches and not stats.read:
-        # every batch failed (2026-10-17 to 10-27: LM Studio down after a restart, unnoticed)
+        # every batch failed (2026-10-17 to 10-27: LM Studio down after a restart, unnoticed;
+        # with Antigravity: a quota or model error)
         typer.echo(f"deals: no batch succeeded: {stats.error}", err=True)
         raise typer.Exit(1)
 

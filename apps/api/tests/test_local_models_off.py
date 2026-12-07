@@ -1,15 +1,20 @@
 """LM Studio is off by default since 2026-12-07 (user decision): nothing calls it unless
 LOCAL_MODELS=true."""
 
+from contextlib import nullcontext
 from datetime import UTC, datetime
+from typing import Any
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy.orm import Session
 from typer.testing import CliRunner
 
 from news_insight import cli, config
+from news_insight.cards import engines
+from news_insight.cards.engines import EngineOutput, Quota
 from news_insight.config import Settings
+from news_insight.deals import extract
+from news_insight.deals.extract import ScanStats
 from news_insight.ops import checks, host
 from news_insight.public import routes
 from news_insight.stories import semantic
@@ -55,7 +60,6 @@ def test_ask_answers_503_without_calling_lm_studio(off: None) -> None:
     [
         (["cards", "triage"], "triage skipped: local models are off"),
         (["cards", "embed"], "card embeddings skipped: local models are off"),
-        (["cards", "deals"], "deals: skipped, local models are off"),
         (["stories", "semantic"], "stories semantic skipped: local models are off"),
     ],
 )
@@ -83,19 +87,64 @@ def test_host_snapshot_skips_the_qwen_probe() -> None:
     assert all(f.key != "qwen_unloaded" for f in checks.check_host(snapshot))
 
 
-@pytest.mark.db
-def test_deal_stall_is_not_checked_while_local_models_are_off(
-    db_session: Session, monkeypatch: pytest.MonkeyPatch
+class FakeAgy:
+    """Stands in for cards.engines.AgyEngine: quota from `usage`, deals from `ask`."""
+
+    prompts: list[str] = []
+
+    def __init__(self, *, executable: str, model: str, timeout_seconds: int) -> None:
+        self.model = model
+
+    def usage(self) -> Quota:
+        return Quota(weekly=80, five_hour=90)
+
+    def ask(self, prompt: str, schema: dict[str, Any]) -> EngineOutput:
+        FakeAgy.prompts.append(prompt)
+        return EngineOutput(raw={"results": []}, model=self.model)
+
+
+class SpentAgy(FakeAgy):
+    def usage(self) -> Quota:
+        return Quota(weekly=5, five_hour=90)
+
+
+def test_deals_use_antigravity_when_local_models_are_off(
+    off: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    stalled = checks.Finding("deals_stalled", checks.Severity.WARNING, "stalled", "")
-    monkeypatch.setattr(checks, "check_deals", lambda session, now: [stalled])
-    now = datetime(2026, 12, 7, tzinfo=UTC)
+    seen: dict[str, Any] = {}
 
-    monkeypatch.setattr(config, "get_settings", lambda: OFF)
-    keys = {f.key for f in checks.run_checks(db_session, now=now, queue_length=0)}
-    assert "deals_stalled" not in keys
+    def scan(session: Any, chat: Any, *, model: str, now: Any, limit: int, batch_size: int):
+        seen.update(model=model, batch_size=batch_size, answer=chat("system", "[]", {}))
+        return ScanStats(read=1)
 
-    on = Settings(_env_file=None, local_models=True)
-    monkeypatch.setattr(config, "get_settings", lambda: on)
-    keys = {f.key for f in checks.run_checks(db_session, now=now, queue_length=0)}
-    assert "deals_stalled" in keys
+    monkeypatch.setattr(engines, "AgyEngine", FakeAgy)
+    monkeypatch.setattr(extract, "scan", scan)
+    monkeypatch.setattr(extract, "lm_studio_chat", no_local)
+    monkeypatch.setattr(cli, "session_scope", lambda: nullcontext(_Session()))
+    result = runner.invoke(cli.app, ["cards", "deals"])
+    assert result.exit_code == 0, result.output
+    assert seen == {
+        "model": OFF.card_agy_model,
+        "batch_size": extract.AGY_BATCH,
+        "answer": {"results": []},
+    }
+    assert "입력:\n[]" in FakeAgy.prompts[-1]
+
+
+def test_deals_wait_while_antigravity_is_at_its_reserve(
+    off: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(engines, "AgyEngine", SpentAgy)
+    monkeypatch.setattr(extract, "scan", no_local)
+    result = runner.invoke(cli.app, ["cards", "deals"])
+    assert result.exit_code == 0, result.output
+    assert "Antigravity at its reserve" in result.output
+
+
+class _Session:
+    def begin_nested(self) -> "_Session":
+        return self
+
+    def commit(self) -> None: ...
+
+    def rollback(self) -> None: ...

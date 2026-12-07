@@ -316,9 +316,8 @@ def check_deals(session: Session, *, now: datetime) -> list[Finding]:
             "deals_stalled",
             Severity.WARNING,
             f"야간 딜 추출이 {(now - last).days}일째 멈췄습니다",
-            f"마지막 스캔 {last.astimezone(KST):%m-%d %H:%M}. LM Studio(`curl -s "
-            "localhost:1234/v1/models`)와 Qwen 로드, ops/logs/cards.log의 `deals:` 줄을 "
-            "확인하세요.",
+            f"마지막 스캔 {last.astimezone(KST):%m-%d %H:%M}. ops/logs/cards.log의 `deals:` 줄과 "
+            "Antigravity 로그인·한도(`agy -p /usage`)를 확인하세요.",
         )
     ]
 
@@ -468,13 +467,6 @@ def check_card_output(session: Session) -> list[Finding]:
     ]
 
 
-def _local_models() -> bool:
-    """Deals come from the local Qwen: with local models off (2026-12-07) none are expected."""
-    from news_insight.config import get_settings
-
-    return get_settings().local_models
-
-
 def run_checks(
     session: Session,
     *,
@@ -495,7 +487,7 @@ def run_checks(
         *check_collection(session, now=now),
         *check_queue(queue_length),
         *check_cards(session, now=now),
-        *(check_deals(session, now=now) if _local_models() else []),
+        *check_deals(session, now=now),
         *check_slow_requests(slow_requests),
         *check_accounts(session),
     ]

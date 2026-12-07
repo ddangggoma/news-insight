@@ -66,7 +66,7 @@ class Settings(BaseSettings):
     briefing_voice: str = "Yuna"
     briefing_voice_rate: int = 185
     agy_cli: str = "agy"
-    card_agy_model: str = "gemini-3.8-flash-low"
+    card_agy_model: str = "gemini-4-hydrogen-low"  # 2026-12-07: Flash Low left agy 1.5.25
     card_agy_min_weekly: int = 10
     card_agy_min_five_hour: int = 2
     card_agy_batch: int = 100
