@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from news_insight.collect.registry import HOST_METHODS
 from news_insight.net.safe_fetch import SafeFetcher
-from news_insight.scheduling.providers import ProviderGate, provider, provider_host
+from news_insight.scheduling.providers import ProviderGate, provider, source_provider
 from news_insight.sources.enums import (
     STAGE_ORDER,
     SourceStatus,
@@ -85,7 +85,11 @@ def auto_validate(
                 source = session.get(Source, source_id)
                 if source is None:
                     continue
-                host = provider_host(source.endpoint_url) if gate is not None else None
+                host = (
+                    source_provider(source.access_method, source.endpoint_url)
+                    if gate is not None
+                    else None
+                )
                 if host is not None and gate is not None:
                     if (
                         gate.backoff_seconds(host)

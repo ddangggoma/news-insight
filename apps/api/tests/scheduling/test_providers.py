@@ -1,7 +1,17 @@
 import pytest
 import redis
 
-from news_insight.scheduling.providers import PROVIDERS, ProviderGate, min_interval, provider_host
+from news_insight.scheduling.providers import (
+    EGO_THREADS,
+    PROVIDERS,
+    ProviderGate,
+    min_interval,
+    provider,
+    provider_host,
+    source_min_interval,
+    source_provider,
+)
+from news_insight.sources.enums import AccessMethod
 
 pytestmark = pytest.mark.redis
 
@@ -61,3 +71,15 @@ def test_an_openalex_key_raises_the_budget_and_travels_as_a_header(
     }
     assert provider_headers("https://api.crossref.org/works") == {}
     assert provider("api.crossref.org") is PROVIDERS["api.crossref.org"]
+
+
+THREADS = "https://www.threads.com/search?q=AI%20chip&serp_type=default"
+
+
+def test_host_browser_threads_has_a_budget_of_its_own() -> None:
+    assert source_provider(AccessMethod.HOST_BROWSER, THREADS) == EGO_THREADS
+    assert source_provider(AccessMethod.CRAWLER, THREADS) == "www.threads.com"
+    budget = provider(EGO_THREADS)
+    assert (budget.per_day, budget.burst, budget.validate_per_batch) == (100, 1, 1)
+    assert source_min_interval(AccessMethod.HOST_BROWSER, THREADS) == 6 * 3600
+    assert source_min_interval(AccessMethod.FEED, "https://www.example.com/feed.xml") == 0

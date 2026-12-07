@@ -553,3 +553,36 @@ def test_the_host_collects_host_browser_sources(db_session: Session, fetcher: Sa
     )
 
     assert run.outcome is FetchOutcome.SUCCESS and run.items_new == 1
+
+
+class RecordingGate(FakeGate):
+    def __init__(self) -> None:
+        super().__init__()
+        self.acquired: list[str] = []
+
+    def try_acquire(self, host: str) -> bool:
+        self.acquired.append(host)
+        return True
+
+
+def test_host_browser_sources_draw_from_the_ego_budget(
+    db_session: Session, fetcher: SafeFetcher
+) -> None:
+    from news_insight.scheduling.providers import EGO_THREADS
+
+    source = host_source(db_session)
+    gate = RecordingGate()
+
+    collect_source(
+        db_session,
+        source,
+        fetcher=fetcher,
+        limiter=Budget(),
+        now=NOW,
+        collector_factory=lambda method, _fetcher: StubCollector(ok(threads_raw(1))),
+        gate=gate,  # type: ignore[arg-type]
+        allow_methods=HOST_METHODS,
+    )
+
+    assert gate.acquired == [EGO_THREADS]
+    assert runtime_of(db_session, source).interval_seconds >= 6 * 3600

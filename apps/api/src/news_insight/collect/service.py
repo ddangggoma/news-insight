@@ -21,7 +21,7 @@ from news_insight.scheduling.policy import (
     next_interval,
     retry_delay,
 )
-from news_insight.scheduling.providers import ProviderGate, min_interval, provider_host
+from news_insight.scheduling.providers import ProviderGate, source_min_interval, source_provider
 from news_insight.scheduling.redis_guards import RateLimiter
 from news_insight.secrets import SecretError
 from news_insight.sources.enums import STAGE_ORDER, AccessMethod, SourceStatus, ValidationStage
@@ -142,7 +142,9 @@ def collect_source(
     if not is_collectable(source, allow_methods):
         return _finish(session, run, now, error_code="not_collectable")
     domain = urlsplit(source.endpoint_url).hostname or ""
-    provider = provider_host(source.endpoint_url) if gate is not None else None
+    provider = (
+        source_provider(source.access_method, source.endpoint_url) if gate is not None else None
+    )
     if provider is not None and gate is not None:
         # one budget and one back-off for every source on a shared API (OpenAlex, Crossref)
         waiting = gate.backoff_seconds(provider)
@@ -201,7 +203,8 @@ def collect_source(
     )
     runtime.interval_seconds = max(
         next_interval(source.poll_class, runtime.interval_seconds, idle=idle, new_items=stats.new),
-        min_interval(source.endpoint_url),  # a shared API's daily budget split over its sources
+        # a shared API's daily budget split over its sources
+        source_min_interval(source.access_method, source.endpoint_url),
         source_floor(source),
     )
     runtime.consecutive_failures = 0
