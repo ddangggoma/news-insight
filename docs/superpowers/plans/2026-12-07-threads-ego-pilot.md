@@ -1757,7 +1757,12 @@ from news_insight.collect.models import SourceRuntime
 from news_insight.collect.registry import HOST_METHODS
 from news_insight.collect.service import collect_source, ensure_runtime
 from news_insight.net.safe_fetch import SafeFetcher
-from news_insight.scheduling.providers import EGO_THREADS, ProviderGate, source_min_interval
+from news_insight.scheduling.providers import (
+    EGO_THREADS,
+    ProviderGate,
+    provider,
+    source_min_interval,
+)
 from news_insight.scheduling.redis_guards import RateLimiter
 from news_insight.sources.autovalidate import SessionScope, due_candidates
 from news_insight.sources.enums import AccessMethod, ValidationStage
@@ -1811,7 +1816,9 @@ def run_host(
 
     try:
         with open_session() as session:
-            candidates = due_candidates(session, now=now, limit=limit, host=True)
+            # at most validate_per_batch (1) V3 climbs per run; auto_validate never sees these
+            per_run = min(limit, provider(EGO_THREADS).validate_per_batch)
+            candidates = due_candidates(session, now=now, limit=per_run, host=True)
         for source_id in candidates:
             if visits >= limit or trip.active() is not None:
                 break
