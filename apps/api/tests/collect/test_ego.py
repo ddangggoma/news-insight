@@ -57,8 +57,14 @@ def trip(redis_client: redis.Redis, alerts: list[tuple[str, str]]) -> EgoTrip:
     return EgoTrip(redis_client, lambda title, message: alerts.append((title, message)))
 
 
+class Untripped:
+    def active(self) -> None:
+        return None
+
+
 def runner(tmp_path: Path, binary: Path, *, timeout: float = 10) -> EgoRunner:
     return EgoRunner(
+        trip=Untripped(),  # type: ignore[arg-type]
         binary=binary,
         profile="news-insight-threads",
         state_path=tmp_path / "state" / "ego-threads.json",
@@ -312,7 +318,7 @@ const page = {
   },
 };
 const task = (id) => ({
-  spaceId: id,
+  spaceId: state.noSpaceId ? undefined : id,
   pages: async () => [page],
   newPage: async () => page,
   finish: async () => { calls.push(["finish", id]); },
@@ -340,6 +346,7 @@ def run_script(
     profiles: list | None = None,
     space_id: int | str | None = 7,
     text: str = "hello",
+    no_space_id: bool = False,
 ) -> tuple[dict, list]:
     payload = {
         "action": action,
@@ -357,6 +364,7 @@ def run_script(
         "spaces": [OURS] if spaces is None else spaces,
         "url": SEARCH,
         "text": text,
+        "noSpaceId": no_space_id,
     }
     code = HARNESS + SCRIPT.replace("__INPUT__", json.dumps(payload)) + EPILOGUE
     out = subprocess.run(
@@ -385,7 +393,7 @@ def test_script_reuses_a_saved_space_that_is_ours() -> None:
 def test_script_matches_numeric_and_string_ids_alike() -> None:
     result, calls = run_script(space_id="7")
 
-    assert result["space_id"] == "7" or result["space_id"] == 7
+    assert result["space_id"] == 7  # the entry's own id, found through the string "7"
     assert not any(c[0] == "create" for c in calls)
 
 
@@ -448,3 +456,73 @@ def test_script_sees_a_wall_written_with_a_typographic_apostrophe() -> None:
 
     assert result["wall"] is True
     assert run_script(text="all good")[0]["wall"] is False
+
+
+@needs_node
+def test_script_treats_a_profile_without_an_id_as_missing() -> None:
+    for space_id in (7, None):
+        result, calls = run_script(profiles=[{"name": "news-insight-threads"}], space_id=space_id)
+
+        assert result["error"] == "profile_missing"
+        assert not any(c[0] in ("open", "create", "goto") for c in calls)
+
+
+@needs_node
+def test_script_accepts_a_wrapped_space_list() -> None:
+    result, calls = run_script(spaces={"spaces": [OURS]})  # type: ignore[arg-type]
+
+    assert result["space_id"] == 7 and not any(c[0] == "create" for c in calls)
+
+
+@needs_node
+@pytest.mark.parametrize("listed", ["nope", {}, {"spaces": "x"}, 0])
+def test_script_makes_a_fresh_space_when_the_space_list_is_unreadable(listed) -> None:
+    result, calls = run_script(spaces=listed)
+
+    assert result["space_id"] == 99 and ["create", "news-insight threads", "p1"] in calls
+
+
+@needs_node
+def test_script_keeps_the_created_id_when_the_task_has_no_space_id() -> None:
+    result, _ = run_script(spaces=[], no_space_id=True)
+
+    assert result["space_id"] == 99
+
+
+@needs_node
+def test_script_makes_a_fresh_space_when_the_saved_one_is_not_listed() -> None:
+    result, calls = run_script(spaces=[dict(OURS, id=8)])
+
+    assert result["space_id"] == 99 and ["create", "news-insight threads", "p1"] in calls
+    assert not any(c[0] in ("open", "finish") and c[1] == 7 for c in calls)
+
+
+@needs_node
+def test_script_finish_closes_nothing_when_unsure() -> None:
+    cases = [
+        {"spaces": [dict(OURS, ownership="user")]},
+        {"spaces": [dict(OURS, ownership="agentDelegatedToUser")]},
+        {"spaces": [dict(OURS, id=8)]},  # saved id not listed
+        {"profiles": []},  # profile_missing
+        {"profiles": [{"name": "news-insight-threads"}]},  # profile without an id
+    ]
+    for case in cases:
+        result, calls = run_script("finish", **case)
+
+        assert result == {"finished": False}, case
+        assert not any(c[0] in ("finish", "open") for c in calls), case
+
+
+def test_finish_never_raises_even_if_redis_does(tmp_path: Path) -> None:
+    class Broken:
+        def active(self) -> str:
+            raise redis.ConnectionError("down")
+
+    reader = EgoRunner(
+        binary=fake_ego(tmp_path, {"finished": True}),
+        profile="news-insight-threads",
+        state_path=tmp_path / "state.json",
+        trip=Broken(),  # type: ignore[arg-type]
+    )
+
+    reader.finish()

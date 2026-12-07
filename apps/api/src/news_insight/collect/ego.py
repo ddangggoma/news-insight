@@ -63,14 +63,19 @@ const HUMAN_OWNERS = ["user", "agentDelegatedToUser"];
 async function pilotProfile() {
   const listed = await ego.listProfiles();
   const matches = ((listed && listed.profiles) || []).filter((p) => p?.name === INPUT.profile);
-  return { profile: matches.length === 1 ? matches[0] : null, matches: matches.length };
+  // a profile without an id cannot be pinned: createTaskSpace(name, undefined) might fall back
+  // to the default profile, so it counts as missing
+  const found = matches.length === 1 && matches[0].id != null ? matches[0] : null;
+  return { profile: found, matches: matches.length };
 }
 
 // The saved space, only if it is still ours: "user" when a person owns it, null when it is
 // missing or is not the pilot's space (wrong name or profile): never touched, never closed.
 async function ownSpace(profile) {
   if (INPUT.space_id === null) return null;
-  const spaces = (await listTaskSpaces()) || [];
+  const listed = await listTaskSpaces();
+  const wrapped = Array.isArray(listed?.spaces) ? listed.spaces : [];
+  const spaces = Array.isArray(listed) ? listed : wrapped;
   const entry = spaces.find((space) => String(space?.id) === String(INPUT.space_id));
   if (!entry) return null;
   if (HUMAN_OWNERS.includes(entry.ownership)) return "user";
@@ -83,11 +88,13 @@ async function ownSpace(profile) {
 async function visit() {
   const { profile, matches } = await pilotProfile();
   if (profile === null) return { error: "profile_missing", matches };
+  let createdId = null;
   let task = await ownSpace(profile);
   if (task === "user") return { error: "needs_user" };
   if (task === null) {
     const created = await ego.createTaskSpace(INPUT.space_name, profile.id);
     task = await taskSpace(created.id);
+    createdId = created.id;
   }
   const page = (await task.pages())[0] ?? (await task.newPage());
   await page.goto(INPUT.url, { timeout: 45000 });
@@ -124,7 +131,7 @@ async function visit() {
     maxBlocks: INPUT.max_blocks,
     maxChars: INPUT.max_chars,
   });
-  return { space_id: task.spaceId, ...seen };
+  return { space_id: task.spaceId ?? createdId ?? INPUT.space_id, ...seen };
 }
 
 async function finish() {
@@ -203,7 +210,7 @@ class EgoRunner:
         state_path: Path,
         timeout: float = TIMEOUT_SECONDS,
         run: Run = subprocess.run,
-        trip: "EgoTrip | None" = None,
+        trip: "EgoTrip",
     ) -> None:
         self._binary, self._profile, self._state = binary, profile, state_path
         self._timeout, self._run, self._trip = timeout, run, trip
@@ -231,11 +238,11 @@ class EgoRunner:
 
     def finish(self) -> None:
         """Close the space's tabs at the end of a run; never fails the run."""
-        if self._trip is not None and self._trip.active() is not None:
-            return
         try:
+            if self._trip.active() is not None:
+                return
             self._call({"action": "finish"})
-        except (EgoNeedsHuman, EgoUnavailable) as exc:
+        except Exception as exc:  # a Redis error or a bad result must not fail the run
             logger.warning("ego finish skipped: %s", exc)
 
     def _call(self, request: dict[str, Any]) -> dict[str, Any]:
