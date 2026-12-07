@@ -147,6 +147,7 @@ def collect_source(
     )
     if provider is not None and gate is not None:
         # one budget and one back-off for every source on a shared API (OpenAlex, Crossref)
+        # or on the host browser's own ego:threads budget
         waiting = gate.backoff_seconds(provider)
         if waiting:
             runtime.next_due_at = now + timedelta(seconds=waiting)
@@ -203,7 +204,7 @@ def collect_source(
     )
     runtime.interval_seconds = max(
         next_interval(source.poll_class, runtime.interval_seconds, idle=idle, new_items=stats.new),
-        # a shared API's daily budget split over its sources
+        # a shared API's (or the ego:threads host browser's) daily budget split over its sources
         source_min_interval(source.access_method, source.endpoint_url),
         source_floor(source),
     )

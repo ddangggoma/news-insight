@@ -90,7 +90,11 @@ def min_interval(url: str) -> int:
 
 
 def source_provider(method: AccessMethod, url: str) -> str | None:
-    """The budget a source draws from: host-browser sources have one of their own."""
+    """The budget a source draws from: host-browser sources have one of their own.
+
+    The pilot is Threads-only, so every HOST_BROWSER source lands in `ego:threads`; a second
+    host-browser site needs its own bucket (for example `ego:<host>`).
+    """
     if method is AccessMethod.HOST_BROWSER:
         return EGO_THREADS
     return provider_host(url)
