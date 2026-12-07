@@ -15,6 +15,7 @@ the source when it persists.
 
 import json
 import re
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import quote, urlsplit
@@ -132,15 +133,19 @@ def _item(post: dict[str, Any], *, cutoff: datetime, now: datetime) -> RawItem |
     )
 
 
-def collect_threads(fetcher: SafeFetcher, context: CollectContext) -> CollectResult:
-    headers = {**NAVIGATION_HEADERS, **request_headers(context)}
-    response = fetch_checked(fetcher, context.endpoint_url, allowed_mime=HTML_MIME, headers=headers)
-    if response.status_code == 304:
-        return CollectResult([], 304, response.elapsed_ms, not_modified=True)
+def parse_threads_blocks(
+    texts: Iterable[str],
+    context: CollectContext,
+    *,
+    where: str,
+    status_code: int = 200,
+    elapsed_ms: int = 0,
+) -> CollectResult:
+    """Posts from the embedded JSON blocks of a search or profile page, wherever the blocks came
+    from (our logged-out fetch, or the host browser in collect/ego.py)."""
     found = False
     posts: dict[str, dict[str, Any]] = {}
-    for script in HTMLParser(response.content).css('script[type="application/json"]'):
-        text = script.text()
+    for text in texts:
         if not any(container in text for container in CONTAINERS):
             continue
         try:
@@ -155,9 +160,9 @@ def collect_threads(fetcher: SafeFetcher, context: CollectContext) -> CollectRes
     if not found:
         raise CollectorError(
             "rate_limited",
-            f"no Threads post data in {response.url} (login wall, block or layout change)",
+            f"no Threads post data in {where} (login wall, block or layout change)",
             retryable=True,
-            status_code=response.status_code,
+            status_code=status_code,
             retry_after=BACKOFF_SECONDS,
         )
     cutoff = context.now - timedelta(days=float(context.config.get("max_age_days", 7)))
@@ -166,4 +171,19 @@ def collect_threads(fetcher: SafeFetcher, context: CollectContext) -> CollectRes
         for post in list(posts.values())[: context.item_limit]
         if (item := _item(post, cutoff=cutoff, now=context.now)) is not None
     ]
-    return CollectResult(items, 200, response.elapsed_ms)
+    return CollectResult(items, 200, elapsed_ms)
+
+
+def collect_threads(fetcher: SafeFetcher, context: CollectContext) -> CollectResult:
+    headers = {**NAVIGATION_HEADERS, **request_headers(context)}
+    response = fetch_checked(fetcher, context.endpoint_url, allowed_mime=HTML_MIME, headers=headers)
+    if response.status_code == 304:
+        return CollectResult([], 304, response.elapsed_ms, not_modified=True)
+    scripts = HTMLParser(response.content).css('script[type="application/json"]')
+    return parse_threads_blocks(
+        (script.text() for script in scripts),
+        context,
+        where=str(response.url),
+        status_code=response.status_code,
+        elapsed_ms=response.elapsed_ms,
+    )
