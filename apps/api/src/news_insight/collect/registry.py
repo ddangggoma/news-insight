@@ -23,7 +23,8 @@ JSON_METHODS = frozenset(
 )
 SUPPORTED_METHODS = frozenset(
     {AccessMethod.FEED, AccessMethod.CRAWLER, AccessMethod.SITEMAP} | JSON_METHODS
-)  # collected and validated on the host only (collect/host.py), never by the containers
+)
+# collected and validated on the host only (collect/host.py), never by the containers
 HOST_METHODS = frozenset({AccessMethod.HOST_BROWSER})
 
 
