@@ -185,3 +185,26 @@ def test_collect_host_limit_is_bounded_to_one_through_three(
     result = runner.invoke(cli.app, ["collect", "host", "--limit", limit])
 
     assert result.exit_code == 2
+
+
+def test_collect_host_checks_for_a_stale_run_even_when_the_browser_was_down(
+    monkeypatch: pytest.MonkeyPatch, redis_client
+) -> None:
+    from news_insight.collect import ego, host
+    from news_insight.config import Settings
+
+    called: list[bool] = []
+    monkeypatch.setattr(
+        cli, "get_settings", lambda: Settings(_env_file=None, threads_ego_enabled=True)
+    )
+    monkeypatch.setattr(cli, "get_redis", lambda: redis_client)
+    monkeypatch.setattr(ego, "EgoRunner", lambda **kwargs: object())
+    monkeypatch.setattr(
+        host, "run_host", lambda *a, **k: host.HostStats(browser_down=True, errors=0)
+    )
+    monkeypatch.setattr(host, "stale_alert", lambda *a, **k: called.append(True) or True)
+
+    result = runner.invoke(cli.app, ["collect", "host"])
+
+    assert result.exit_code == 0, result.output
+    assert called == [True] and "stale_alert=True" in result.output

@@ -158,8 +158,15 @@ try {
 } catch (error) {
   if (createdId !== null) {
     try {
-      const task = createdTask ?? (await taskSpace(createdId));
-      await task.finish({ keep: [] });
+      // ours by construction, but a person may have taken it over since: re-check
+      const listed = await listTaskSpaces();
+      const wrapped = Array.isArray(listed?.spaces) ? listed.spaces : [];
+      const spaces = Array.isArray(listed) ? listed : wrapped;
+      const entry = spaces.find((space) => String(space?.id) === String(createdId));
+      if (entry && !HUMAN_OWNERS.includes(entry.ownership)) {
+        const task = createdTask ?? (await taskSpace(createdId));
+        await task.finish({ keep: [] });
+      }
     } catch {}
   }
   report({
@@ -195,6 +202,11 @@ class TripSwitch(Protocol):
     def active(self) -> str | None: ...
 
     def trip(self, reason: str) -> None: ...
+
+
+class EgoPageFailed(Exception):
+    """The browser answered, but the script failed on this page (a goto timeout, a throw):
+    the failure belongs to this source, not to the browser."""
 
 
 class PageReader(Protocol):
@@ -251,7 +263,7 @@ class EgoRunner:
         if error:
             code = answer.get("code")
             label = f"{error} ({code})" if code else str(error)
-            raise EgoUnavailable(f"{label}: {answer.get('message') or ''}".strip())
+            raise EgoPageFailed(f"{label}: {answer.get('message') or ''}".strip())
         blocks = [text for text in answer.get("blocks") or [] if isinstance(text, str)]
         return EgoPage(
             url=str(answer.get("url") or ""),
@@ -391,6 +403,9 @@ class EgoThreadsCollector:
         except EgoNeedsHuman as exc:
             self._trip.trip(str(exc))
             raise self._blocked(str(exc)) from exc
+        except EgoPageFailed as exc:
+            # a normal retryable failure: counted, retried, dead-lettered if it keeps happening
+            raise CollectorError("page_failed", str(exc), retryable=True) from exc
         except EgoUnavailable as exc:
             raise CollectorError(
                 "unavailable", str(exc), retryable=True, retry_after=UNAVAILABLE_RETRY

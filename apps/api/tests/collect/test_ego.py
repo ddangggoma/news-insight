@@ -14,10 +14,10 @@ from news_insight.collect.ego import (
     SCRIPT,
     TRIP_KEY,
     TRIP_SECONDS,
+    EgoPageFailed,
     EgoRunner,
     EgoThreadsCollector,
     EgoTrip,
-    EgoUnavailable,
 )
 from tests.collect.test_threads import NOW, SEARCH, block, post
 
@@ -154,7 +154,6 @@ def test_a_page_without_post_data_backs_off_without_tripping(tmp_path: Path, tri
         (None, 0, 0, 10),  # no result line
         (page_answer(), 1, 0, 10),  # clean result but non-zero exit: the exit code decides
         (page_answer(), 0, 3, 1),  # timeout
-        ({"error": "script_failed", "message": "EGO_PAGE_UNRESPONSIVE"}, 0, 0, 10),
     ],
 )
 def test_an_unreachable_browser_is_retried_later(
@@ -204,7 +203,7 @@ def test_the_script_error_code_is_in_the_message(tmp_path: Path) -> None:
     answer = {"error": "script_failed", "code": "EGO_PAGE_UNRESPONSIVE", "message": "boom"}
     reader = runner(tmp_path, fake_ego(tmp_path, answer))
 
-    with pytest.raises(EgoUnavailable, match="EGO_PAGE_UNRESPONSIVE"):
+    with pytest.raises(EgoPageFailed, match="EGO_PAGE_UNRESPONSIVE"):
         reader.visit(SEARCH)
 
 
@@ -330,10 +329,15 @@ globalThis.ego = {
   listProfiles: async () => (state.bareProfiles ? state.profiles : { profiles: state.profiles }),
   createTaskSpace: async (name, profileId) => {
     calls.push(["create", name, profileId]);
+    if (state.createdOwner !== null && state.createdOwner !== undefined) {
+      created.push({ id: 99, name, ownership: state.createdOwner, profileId });
+    }
     return { id: 99 };
   },
 };
-globalThis.listTaskSpaces = async () => state.spaces;
+const created = [];
+globalThis.listTaskSpaces = async () =>
+  Array.isArray(state.spaces) ? [...state.spaces, ...created] : state.spaces;
 globalThis.taskSpace = async (id) => { calls.push(["open", id]); return task(id); };
 """
 
@@ -352,6 +356,7 @@ def run_script(
     no_space_id: bool = False,
     goto_fails: bool = False,
     bare_profiles: bool = False,
+    created_owner: str | None = "agent",
 ) -> tuple[dict, list]:
     payload = {
         "action": action,
@@ -372,6 +377,7 @@ def run_script(
         "noSpaceId": no_space_id,
         "gotoFails": goto_fails,
         "bareProfiles": bare_profiles,
+        "createdOwner": created_owner,
     }
     code = HARNESS + SCRIPT.replace("__INPUT__", json.dumps(payload)) + EPILOGUE
     out = subprocess.run(
@@ -563,7 +569,7 @@ def test_a_space_id_in_an_error_result_is_saved(tmp_path: Path) -> None:
     answer = {"error": "script_failed", "message": "boom", "space_id": 99}
     reader = runner(tmp_path, fake_ego(tmp_path, answer))
 
-    with pytest.raises(EgoUnavailable):
+    with pytest.raises(EgoPageFailed):
         reader.visit(SEARCH)
 
     assert json.loads((tmp_path / "state" / "ego-threads.json").read_text()) == {"space_id": 99}
@@ -573,7 +579,7 @@ def test_a_bad_space_id_in_an_error_result_is_not_saved(tmp_path: Path) -> None:
     answer = {"error": "script_failed", "message": "boom", "space_id": True}
     reader = runner(tmp_path, fake_ego(tmp_path, answer))
 
-    with pytest.raises(EgoUnavailable):
+    with pytest.raises(EgoPageFailed):
         reader.visit(SEARCH)
 
     assert not (tmp_path / "state" / "ego-threads.json").exists()
@@ -599,3 +605,24 @@ def test_a_foreign_endpoint_is_refused_without_a_visit(
 
     assert caught.value.code == "config_error" and not caught.value.retryable
     assert not (tmp_path / "stdin.js").exists()
+
+
+def test_a_page_level_failure_is_a_normal_retryable_failure(tmp_path: Path, trip: EgoTrip) -> None:
+    answer = {"error": "script_failed", "message": "EGO_PAGE_UNRESPONSIVE"}
+
+    with pytest.raises(CollectorError) as caught:
+        collect(runner(tmp_path, fake_ego(tmp_path, answer)), trip)
+
+    assert caught.value.code == "page_failed" and caught.value.retryable
+    assert trip.active() is None
+
+
+@needs_node
+@pytest.mark.parametrize("owner", ["user", "agentDelegatedToUser", None])
+def test_script_leaves_a_created_space_alone_when_it_is_human_owned_or_gone(
+    owner: str | None,
+) -> None:
+    result, calls = run_script(spaces=[], goto_fails=True, created_owner=owner)
+
+    assert result["error"] == "script_failed" and result["space_id"] == 99
+    assert not any(c[0] == "finish" for c in calls)

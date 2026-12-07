@@ -10,14 +10,25 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from news_insight.collect.contracts import CollectorError
-from news_insight.collect.ego import UNAVAILABLE_RETRY, EgoPage, EgoTrip, EgoUnavailable
+from news_insight.collect.ego import (
+    UNAVAILABLE_RETRY,
+    EgoPage,
+    EgoPageFailed,
+    EgoTrip,
+    EgoUnavailable,
+)
 from news_insight.collect.host import STALE_KEY, run_host, stale_alert
 from news_insight.collect.models import DeadLetter, FetchOutcome, FetchRun, SourceRuntime
 from news_insight.collect.registry import HOST_METHODS
 from news_insight.collect.service import collect_source
 from news_insight.scheduling.providers import EGO_THREADS
-from news_insight.sources.enums import AccessMethod, SourceStatus, ValidationStage
-from news_insight.sources.models import Source
+from news_insight.sources.enums import (
+    AccessMethod,
+    SourceStatus,
+    ValidationOutcome,
+    ValidationStage,
+)
+from news_insight.sources.models import Source, SourceValidationEvent
 from tests.collect.test_service import Budget, FakeGate, StubCollector
 from tests.collect.test_threads import NOW, block, post
 from tests.factories import build_source
@@ -359,6 +370,7 @@ def test_unavailable_stops_the_collect_run_and_backs_off_the_browser(
 
     assert len(reader.visited) == 1
     assert stats.outcomes == {"unavailable": 1}
+    assert stats.skipped is None and stats.browser_down  # stale_alert still runs
     assert gate.backed_off == [(EGO_THREADS, UNAVAILABLE_RETRY)]
     assert trip.active() is None
 
@@ -466,3 +478,76 @@ def test_finish_is_skipped_when_the_browser_was_never_used(
 
     assert stats.validated == 1
     assert reader.visited == [] and reader.finished == 0
+
+
+class PageFailsReader(FakeReader):
+    def visit(self, url: str) -> EgoPage:
+        self.visited.append(url)
+        raise EgoPageFailed("script_failed: timeout")
+
+
+def test_a_page_level_failure_goes_through_the_normal_path_and_the_run_goes_on(
+    db_session: Session, trip: EgoTrip
+) -> None:
+    for slug in ("a", "b"):
+        add_host(db_session, slug)
+    reader = PageFailsReader(GOOD)
+    gate = FakeGate()
+
+    stats, _ = run(db_session, reader, trip, gate=gate)
+
+    assert len(reader.visited) == 2
+    assert stats.outcomes == {"page_failed": 2} and not stats.browser_down
+    assert gate.backed_off == []
+    runtimes = db_session.scalars(select(SourceRuntime)).all()
+    assert [r.consecutive_failures for r in runtimes] == [1, 1]
+
+
+def test_a_source_that_keeps_failing_on_its_page_reaches_the_dead_letters(
+    db_session: Session,
+) -> None:
+    source = add_host(db_session, "a")
+    for step in range(8):
+        failing_collect(
+            db_session,
+            source,
+            "page_failed",
+            NOW + timedelta(days=step),
+            allow_methods=HOST_METHODS,
+        )
+    assert db_session.scalar(select(func.count()).select_from(DeadLetter)) >= 1
+
+
+def add_validation(session: Session, source: Source, at: Any) -> None:
+    session.add(
+        SourceValidationEvent(
+            source_id=source.id,
+            stage=ValidationStage.V3,
+            outcome=ValidationOutcome.PASSED,
+            created_at=at,
+        )
+    )
+    session.flush()
+
+
+def test_alerts_when_host_sources_passed_v3_a_day_ago_but_never_collected(
+    db_session: Session, redis_client: redis.Redis, alerts: list
+) -> None:
+    source = add_host(db_session, "a", status=SourceStatus.CANDIDATE)
+    add_validation(db_session, source, NOW - timedelta(hours=25))
+    notify = lambda title, message: alerts.append((title, message))  # noqa: E731
+
+    assert stale_alert(db_session, now=NOW, client=redis_client, notify=notify)
+    assert not stale_alert(db_session, now=NOW, client=redis_client, notify=notify)
+    assert len(alerts) == 1
+
+
+def test_no_alert_for_a_host_source_that_passed_v3_recently(
+    db_session: Session, redis_client: redis.Redis, alerts: list
+) -> None:
+    source = add_host(db_session, "a", status=SourceStatus.CANDIDATE)
+    add_validation(db_session, source, NOW - timedelta(hours=2))
+
+    assert not stale_alert(
+        db_session, now=NOW, client=redis_client, notify=lambda t, m: alerts.append((t, m))
+    )

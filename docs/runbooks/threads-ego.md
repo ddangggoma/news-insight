@@ -46,6 +46,7 @@
    ```sql
    UPDATE sources SET access_method='crawler' WHERE access_method='host_browser';
    ```
+   코드 되돌림이 배포되기 전에는 `sources-seed`를 돌리지 않는다. 아직 host_browser 카탈로그를 가진 코드로 seed하면 행이 다시 `host_browser`로 돌아간다.
 4. 배포할 때 `sources-seed`는 컨테이너가 다시 뜬 뒤에만 돌린다(옛 컨테이너가 새 카탈로그를 읽지 않도록).
 5. 실패로 끝나면 `collect/ego.py`·`collect/host.py`와 `HOST_BROWSER` 관련 코드를 지우는 PR.
 

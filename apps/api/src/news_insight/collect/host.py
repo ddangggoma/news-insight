@@ -38,8 +38,8 @@ from news_insight.scheduling.providers import (
 )
 from news_insight.scheduling.redis_guards import RateLimiter
 from news_insight.sources.autovalidate import SessionScope, due_candidates
-from news_insight.sources.enums import AccessMethod, ValidationStage
-from news_insight.sources.models import Source
+from news_insight.sources.enums import AccessMethod, ValidationOutcome, ValidationStage
+from news_insight.sources.models import Source, SourceValidationEvent
 from news_insight.sources.service import climb
 
 logger = logging.getLogger(__name__)
@@ -91,6 +91,7 @@ class HostStats:
     outcomes: dict[str, int] = field(default_factory=dict)
     stale_alert: bool = False
     errors: int = 0
+    browser_down: bool = False  # ego lite unreachable this run; stale_alert still applies
 
 
 def run_host(
@@ -124,7 +125,7 @@ def run_host(
     def browser_down() -> None:
         # ego lite is down or its API drifted: every other source would hit the same wall
         gate.back_off(EGO_THREADS, UNAVAILABLE_RETRY)
-        stats.skipped = stats.skipped or "browser unavailable"
+        stats.browser_down = True
 
     visits = 0
     down = False
@@ -223,13 +224,28 @@ def stale_alert(session: Session, *, now: datetime, client: redis.Redis, notify:
         .join(Source, Source.id == SourceRuntime.source_id)
         .where(Source.access_method.in_(list(HOST_METHODS)))
     )
-    if last is None or last >= now - STALE_AFTER:
+    if last is None:
+        # never collected: the earliest V3 pass of a host source is the start of the wait
+        since = session.scalar(
+            select(func.min(SourceValidationEvent.created_at))
+            .join(Source, Source.id == SourceValidationEvent.source_id)
+            .where(
+                Source.access_method.in_(list(HOST_METHODS)),
+                SourceValidationEvent.stage == ValidationStage.V3,
+                SourceValidationEvent.outcome == ValidationOutcome.PASSED,
+            )
+        )
+        if since is None or since >= now - STALE_AFTER:
+            return False
+        text = f"{since:%m-%d %H:%M} UTC에 V3를 통과한 뒤 24시간 넘게 첫 수집이 없습니다. "
+    elif last >= now - STALE_AFTER:
         return False
+    else:
+        text = f"{last:%m-%d %H:%M} UTC 이후 24시간 넘게 수집이 없습니다. "
     if not client.set(STALE_KEY, "1", nx=True, ex=int(STALE_AFTER.total_seconds())):
         return False
     notify(
         "Threads 로그인 수집 멈춤",
-        f"{last:%m-%d %H:%M} UTC 이후 24시간 넘게 수집이 없습니다. "
-        "ego lite가 켜져 있는지, launchd 작업이 도는지 확인하세요.",
+        text + "ego lite가 켜져 있는지, launchd 작업이 도는지 확인하세요.",
     )
     return True
