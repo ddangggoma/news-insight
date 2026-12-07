@@ -6,11 +6,12 @@ from typing import Any
 import httpx
 import pytest
 import redis
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from news_insight.collect.ego import EgoPage, EgoTrip
 from news_insight.collect.host import STALE_KEY, run_host, stale_alert
-from news_insight.collect.models import SourceRuntime
+from news_insight.collect.models import FetchRun, SourceRuntime
 from news_insight.sources.enums import AccessMethod, SourceStatus, ValidationStage
 from news_insight.sources.models import Source
 from tests.collect.test_service import Budget, FakeGate
@@ -234,5 +235,101 @@ def test_climbs_at_most_one_candidate_per_run(db_session: Session, trip: EgoTrip
     stats, _ = run(db_session, reader, trip)
 
     assert stats.validated == 1
+    assert len(reader.visited) == 1
     stages = {first.validation_stage, second.validation_stage}
     assert ValidationStage.UNVERIFIED in stages
+
+
+class TokenGate(FakeGate):
+    """A budget with a fixed number of tokens, like the ego:threads bucket (burst=1)."""
+
+    def __init__(self, tokens: int) -> None:
+        super().__init__()
+        self.tokens = tokens
+
+    def try_acquire(self, host: str) -> bool:
+        if self.tokens <= 0:
+            return False
+        self.tokens -= 1
+        return True
+
+
+class FailingReader(FakeReader):
+    """Raises an unexpected error on the first visit, reads normally afterwards."""
+
+    def visit(self, url: str) -> EgoPage:
+        if not self.visited:
+            self.visited.append(url)
+            raise RuntimeError("browser exploded")
+        return super().visit(url)
+
+
+def budget_runs(db_session: Session) -> list[str | None]:
+    return [r.error_code for r in db_session.scalars(select(FetchRun))]
+
+
+def test_an_empty_budget_ends_the_collect_loop(db_session: Session, trip: EgoTrip) -> None:
+    for slug in ("a", "b", "c"):
+        add_host(db_session, slug)
+    reader = FakeReader(GOOD)
+
+    stats, pauses = run(db_session, reader, trip, gate=TokenGate(1))
+
+    assert len(reader.visited) == 1
+    assert len(pauses) <= 1
+    assert budget_runs(db_session).count("provider_budget") <= 1
+
+
+def test_the_validation_visit_counts_toward_the_limit(db_session: Session, trip: EgoTrip) -> None:
+    add_host(db_session, "new", validation_stage=ValidationStage.UNVERIFIED)
+    for slug in ("a", "b", "c"):
+        add_host(db_session, slug)
+    reader = FakeReader(GOOD)
+
+    stats, _ = run(db_session, reader, trip, gate=TokenGate(10), limit=3)
+
+    assert stats.validated == 1
+    assert len(reader.visited) <= 3
+    assert stats.collected == 2
+
+
+def test_a_trip_during_validation_stops_the_collect_phase(
+    db_session: Session, trip: EgoTrip
+) -> None:
+    add_host(db_session, "new", validation_stage=ValidationStage.UNVERIFIED)
+    for slug in ("a", "b", "c"):
+        add_host(db_session, slug)
+    reader = FakeReader(LOGIN)
+
+    stats, _ = run(db_session, reader, trip, gate=TokenGate(10))
+
+    assert trip.active() is not None
+    assert len(reader.visited) == 1
+    assert stats.collected == 0
+
+
+def test_an_unexpected_error_in_one_source_does_not_stop_the_next(
+    db_session: Session, trip: EgoTrip
+) -> None:
+    add_host(db_session, "a")
+    add_host(db_session, "b")
+    reader = FailingReader(GOOD)
+
+    stats, _ = run(db_session, reader, trip, gate=TokenGate(10))
+
+    assert stats.errors == 1
+    assert len(reader.visited) == 2
+    assert stats.collected == 1
+
+
+def test_an_unexpected_error_in_a_climb_does_not_block_collection(
+    db_session: Session, trip: EgoTrip
+) -> None:
+    add_host(db_session, "new", validation_stage=ValidationStage.UNVERIFIED)
+    add_host(db_session, "due")
+    reader = FailingReader(GOOD)
+
+    stats, _ = run(db_session, reader, trip, gate=TokenGate(10))
+
+    assert stats.errors == 1 and stats.validated == 0
+    assert stats.collected == 1

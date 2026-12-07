@@ -5,6 +5,7 @@ collected. One browser visit at a time, at most `limit` per run, a random 60-120
 between visits, inside the ego:threads budget. A trip (login wall, checkpoint) ends the run.
 """
 
+import logging
 import random
 import time
 from collections.abc import Callable
@@ -34,7 +35,10 @@ from news_insight.sources.enums import AccessMethod, ValidationStage
 from news_insight.sources.models import Source
 from news_insight.sources.service import climb
 
+logger = logging.getLogger(__name__)
+
 PAUSE_SECONDS = (60.0, 120.0)
+OUT_OF_BUDGET = frozenset({"provider_budget", "provider_backoff"})
 STALE_AFTER = timedelta(hours=24)
 STALE_KEY = "ego:threads:stale-alert"
 
@@ -47,6 +51,7 @@ class HostStats:
     deferred: int = 0
     outcomes: dict[str, int] = field(default_factory=dict)
     stale_alert: bool = False
+    errors: int = 0
 
 
 def run_host(
@@ -91,19 +96,23 @@ def run_host(
                 stats.deferred += 1
                 break
             pace()
-            with open_session() as session:
-                source = session.get(Source, source_id)
-                if source is None:
-                    continue
-                climb(session, source, fetcher=fetcher, now=now, collector_factory=browser)
-                stats.validated += 1
-                if source.validation_stage is ValidationStage.V3:
-                    # the V3 check just read the page: the first collection waits a full
-                    # interval instead of visiting it again minutes later
-                    runtime = ensure_runtime(session, source, now)
-                    runtime.next_due_at = now + timedelta(
-                        seconds=source_min_interval(source.access_method, source.endpoint_url)
-                    )
+            try:
+                with open_session() as session:
+                    source = session.get(Source, source_id)
+                    if source is None:
+                        continue
+                    climb(session, source, fetcher=fetcher, now=now, collector_factory=browser)
+                    stats.validated += 1
+                    if source.validation_stage is ValidationStage.V3:
+                        # the V3 check just read the page: the first collection waits a full
+                        # interval instead of visiting it again minutes later
+                        runtime = ensure_runtime(session, source, now)
+                        runtime.next_due_at = now + timedelta(
+                            seconds=source_min_interval(source.access_method, source.endpoint_url)
+                        )
+            except Exception:  # noqa: BLE001 - one broken candidate must not stop the run
+                logger.exception("host climb failed for source %s", source_id)
+                stats.errors += 1
         remaining = limit - visits
         if remaining > 0 and trip.active() is None:
             with open_session() as session:
@@ -111,25 +120,33 @@ def run_host(
             for source_id in due:
                 if trip.active() is not None:
                     break
-                with open_session() as session:
-                    source = session.get(Source, source_id)
-                    if source is None:
-                        continue
-                    if not gate.backoff_seconds(EGO_THREADS):
-                        pace()
-                    run = collect_source(
-                        session,
-                        source,
-                        fetcher=fetcher,
-                        limiter=limiter,
-                        now=now,
-                        collector_factory=browser,
-                        gate=gate,
-                        allow_methods=HOST_METHODS,
-                    )
-                    key = run.error_code or run.outcome.value
-                    stats.outcomes[key] = stats.outcomes.get(key, 0) + 1
-                    stats.collected += 1
+                try:
+                    with open_session() as session:
+                        source = session.get(Source, source_id)
+                        if source is None:
+                            continue
+                        if not gate.backoff_seconds(EGO_THREADS):
+                            pace()
+                        run = collect_source(
+                            session,
+                            source,
+                            fetcher=fetcher,
+                            limiter=limiter,
+                            now=now,
+                            collector_factory=browser,
+                            gate=gate,
+                            allow_methods=HOST_METHODS,
+                        )
+                        key = run.error_code or run.outcome.value
+                        stats.outcomes[key] = stats.outcomes.get(key, 0) + 1
+                        stats.collected += 1
+                except Exception:  # noqa: BLE001 - one broken source must not stop the run
+                    logger.exception("host collection failed for source %s", source_id)
+                    stats.errors += 1
+                    continue
+                if key in OUT_OF_BUDGET:
+                    # every remaining source shares the ego:threads budget and back-off
+                    break
     finally:
         if visits:
             reader.finish()
