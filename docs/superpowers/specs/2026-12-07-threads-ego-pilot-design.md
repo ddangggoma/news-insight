@@ -54,7 +54,7 @@
 
 **포함**
 
-- 새 수집 방식 `host_browser`와 맥 쪽 명령 `news-insight collect host`(수집 + V2→V3 검증)
+- 새 수집 방식 `host_browser`와 맥 쪽 명령 `news-insight collect host`(수집 + V0→V3 검증)
 - `EgoThreadsCollector`(ego CLI 어댑터)와 `threads.py`에서 떼어 낸 공통 파서
 - 전용 호출 한도, 멈춤 장치, 알림, launchd 작업, 운영 문서
 - V2 24곳의 `access_method`를 `host_browser`로 바꾸는 카탈로그 변경
@@ -87,7 +87,7 @@
 launchd(10분) → scripts/dev.sh threads_ego
   → news-insight collect host          (맥, uv run, live .env)
       ├─ due host_browser 수집원 클레임 (최대 3곳/회)
-      ├─ V2 수집원 → climb(…, collector_factory=ego)   검증
+      ├─ V3 미만 수집원 → climb(…, collector_factory=ego)   검증
       └─ V3+ 수집원 → collect_source(…, collector_factory=ego, allow_methods={HOST_BROWSER})
             └─ EgoThreadsCollector.collect(context)
                   └─ subprocess: ego-browser nodejs  (stdin = 고정 스크립트)
@@ -110,7 +110,7 @@ launchd(10분) → scripts/dev.sh threads_ego
 | `cli.py` | `news-insight collect host [--limit 3] [--reset-trip]` |
 | `config.py` | `THREADS_EGO_ENABLED`(기본 false), `EGO_BROWSER_BIN`(기본 `~/.local/bin/ego-browser`), `EGO_PROFILE_NAME`(기본 `news-insight-threads`) |
 | `scripts/dev.sh` | `threads_ego()` 함수(로그 회전 + 위 명령) |
-| `catalog/sources.yaml` | V2 24곳: `access_method: host_browser`, `config.min_interval_minutes: 360`, `config.via: ego` |
+| `catalog/sources.yaml` | V2 24곳: `access_method: host_browser`, `config.min_interval_minutes: 360`, `config.via: ego`. `access_method`는 카탈로그의 신원 필드라 `sources seed` 때 검증이 처음(V0)으로 돌아간다. 맥 쪽 명령이 V0–V2(로그아웃 GET 1회 포함)와 V3(ego)를 오른다 |
 | `docs/runbooks/threads-ego.md` (신규) | §4 설치, launchd 등록, 멈춤 해제, 롤백 |
 
 launchd plist는 저장소 밖(`~/Library/LaunchAgents/com.newsinsight.threads-ego.plist`)에 두고 live 트리의 `scripts/dev.sh threads_ego`를 부른다. 기존 카드 작업과 같은 방식이며 배포는 `scripts/deploy.sh`로만 한다.
@@ -139,9 +139,9 @@ launchd plist는 저장소 밖(`~/Library/LaunchAgents/com.newsinsight.threads-e
 | 상황 | 처리 |
 |---|---|
 | 블록 있음 | `parse_threads_blocks` → `CollectResult`(로그아웃 크롤과 같은 `RawItem`, `max_age_days` 14) |
-| 최종 URL이 `/login`·`/accounts/`·`/challenge`·`/checkpoint`, 또는 정지·확인 문구 탐지, 또는 ego가 사람 개입을 요구 | **멈춤 장치 작동**(§7) + `CollectorError("account_blocked", retryable=False)` |
+| 최종 URL이 `/login`·`/accounts/`·`/challenge`·`/checkpoint`, 또는 정지·확인 문구 탐지, 또는 ego가 사람 개입을 요구 | **멈춤 장치 작동**(§7) + `CollectorError("account_blocked", retryable=True, retry_after=7일)` — 재시도 가능으로 두어 계정 문제로 24곳이 dead letter나 일시정지에 빠지지 않게 한다(실제 재시도는 멈춤 장치가 막음) |
 | 블록 없음(위 신호도 없음) | `CollectorError("rate_limited", retryable=True, retry_after=3600)` — 로그아웃 크롤과 같은 처리 |
-| `profile_missing` | `CollectorError("config_error", retryable=False)` + 알림 |
+| `profile_missing` | 사람이 고쳐야 하므로 **멈춤 장치 작동** + `account_blocked`(`config_error`는 수집원을 일시정지시키므로 쓰지 않음) |
 | 실행 파일 없음, 앱 꺼짐, 시간 초과, 종료 코드 ≠ 0 | `CollectorError("unavailable", retryable=True, retry_after=600)` |
 
 ---
@@ -158,7 +158,7 @@ launchd plist는 저장소 밖(`~/Library/LaunchAgents/com.newsinsight.threads-e
 **멈춤 장치**
 
 - 작동 조건: §6의 「멈춤 장치 작동」 한 번.
-- 작동하면 `ProviderGate.back_off("ego:threads", 7일)`로 전체를 멈추고, `buzz/push.py`의 `Notifier`(ntfy/Telegram)로 알린다. 채널이 없으면 경고 로그와 운영 콘솔의 수집원 오류로 남는다.
+- 작동하면 Redis 키 `ego:threads:tripped`(TTL 7일)로 전체를 멈추고(`ProviderGate.back_off`는 24시간으로 잘리므로 쓰지 않음), `buzz/push.py`의 `Notifier`(ntfy/Telegram)로 알린다. 채널이 없으면 경고 로그와 운영 콘솔의 수집원 오류로 남는다.
 - 해제는 사람이 ego 창에서 계정 상태를 확인한 뒤 `news-insight collect host --reset-trip`.
 - `THREADS_EGO_ENABLED=false`면 클레임도 하지 않는다. 마지막 성공이 24시간을 넘으면(앱이 꺼져 있는 경우 등) 하루 한 번 알린다.
 
@@ -198,7 +198,7 @@ launchd plist는 저장소 밖(`~/Library/LaunchAgents/com.newsinsight.threads-e
   - 로그인 화면·checkpoint URL·정지 문구 → `account_blocked` + 7일 정지 + 알림
   - 블록 없음 → `rate_limited`
   - 실행 파일 없음·시간 초과·비정상 종료 → `unavailable`
-  - `profile_missing` → `config_error`
+  - `profile_missing` → `account_blocked` + 정지
   - 스크립트 입력에 URL의 따옴표·백틱이 그대로 JSON으로만 들어간다
 - **경로 분리**: 컨테이너 `claim_due_sources`와 `auto_validate`가 `host_browser`를 건너뛴다. 맥 쪽 클레임은 `host_browser`만 가져온다.
 - **한도**: `ego:threads` 예산이 바닥나면 `provider_budget`로 건너뛰고, `www.threads.com` 예산은 줄지 않는다.
