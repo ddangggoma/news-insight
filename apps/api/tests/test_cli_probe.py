@@ -11,7 +11,8 @@ from typer.testing import CliRunner
 from news_insight import cli
 from news_insight.collect.contracts import RawItem
 from news_insight.content.ingest import ingest_items
-from news_insight.sources.enums import Track
+from news_insight.sources.enums import AccessMethod, Track, ValidationStage
+from news_insight.sources.models import Source
 from tests.factories import build_source
 from tests.helpers import serving
 from tests.parsers.test_feed_probe import item, rss
@@ -57,6 +58,39 @@ def test_probe_reports_a_registered_source(db_session: Session) -> None:
 
     assert result.exit_code == 0, result.output
     assert "V1:FAIL" in result.output and "V3:ok" in result.output
+
+
+def host_source(**overrides: object) -> Source:
+    return build_source(
+        key="threads-host",
+        access_method=AccessMethod.HOST_BROWSER,
+        endpoint_url="https://www.threads.com/search?q=AI%20chip&serp_type=default",
+        official_domain="threads.com",
+        config={"mode": "threads"},
+        **overrides,
+    )
+
+
+def test_probe_marks_host_browser_v3_as_host(db_session: Session) -> None:
+    db_session.add(host_source())
+    db_session.flush()
+
+    result = runner.invoke(cli.app, ["sources", "probe", "threads-host"])
+
+    assert result.exit_code == 0, result.output
+    assert "V3:host" in result.output and "news-insight collect host" in result.output
+
+
+def test_validate_stops_host_browser_sources_before_v3(db_session: Session) -> None:
+    source = host_source(validation_stage=ValidationStage.V2)
+    db_session.add(source)
+    db_session.flush()
+
+    result = runner.invoke(cli.app, ["sources", "validate", "threads-host"])
+
+    assert result.exit_code == 2
+    assert "news-insight collect host" in result.output
+    assert source.validation_stage is ValidationStage.V2
 
 
 def test_trends_movers_lists_the_biggest_gains(db_session: Session) -> None:

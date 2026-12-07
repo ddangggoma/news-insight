@@ -5,7 +5,7 @@ from datetime import datetime
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from news_insight.collect.registry import CollectorFactory, collector_for
+from news_insight.collect.registry import HOST_METHODS, CollectorFactory, collector_for
 from news_insight.net.safe_fetch import SafeFetcher
 from news_insight.sources.auto_policy import AUTO_STORAGE_RIGHT, check_auto_policy
 from news_insight.sources.checks import (
@@ -42,6 +42,10 @@ class SourceNotFound(LookupError):
 
 class StageNotAutomated(LadderError):
     """The stage needs collection metrics that Phase 2 runners will provide."""
+
+
+class HostOnlyStage(LadderError):
+    """V3 for host_browser sources needs the host's browser, not the container collector."""
 
 
 def get_source(session: Session, key: str) -> Source:
@@ -90,6 +94,14 @@ def run_check(
     collector_factory: CollectorFactory = collector_for,
 ) -> SourceValidationEvent:
     ensure_next_stage(source, stage)
+    if (
+        stage is ValidationStage.V3
+        and source.access_method in HOST_METHODS
+        and collector_factory is collector_for
+    ):
+        raise HostOnlyStage(
+            "V3 for host_browser sources runs on the host: news-insight collect host"
+        )
     if stage not in AUTOMATED_STAGES:
         raise StageNotAutomated(
             f"{stage.value} is judged from collection metrics "
@@ -133,9 +145,17 @@ def probe_source(
 ) -> list[tuple[ValidationStage, CheckResult]]:
     """Dry-run V0-V3 without touching the ladder or the database (same V1 rule as climbing)."""
     policy = check_policy(source) if source.terms_url else check_auto_policy(source, fetcher)
+    if source.access_method in HOST_METHODS:
+        parser = CheckResult(
+            passed=False,
+            reasons=["V3 runs on the host (news-insight collect host)"],
+            skipped=True,
+        )
+    else:
+        parser = check_parser(source, fetcher, now=now)
     return [
         (ValidationStage.V0, check_identity(source)),
         (ValidationStage.V1, policy),
         (ValidationStage.V2, check_network(source, fetcher)),
-        (ValidationStage.V3, check_parser(source, fetcher, now=now)),
+        (ValidationStage.V3, parser),
     ]

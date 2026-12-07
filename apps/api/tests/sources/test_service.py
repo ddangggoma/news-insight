@@ -12,11 +12,14 @@ from news_insight.sources.enums import (
     ValidationStage,
 )
 from news_insight.sources.ladder import LadderError
+from news_insight.sources.models import Source
 from news_insight.sources.service import (
+    HostOnlyStage,
     SourceNotFound,
     StageNotAutomated,
     climb,
     get_source,
+    probe_source,
     run_check,
     stage_counts,
 )
@@ -154,3 +157,47 @@ def test_climb_reaches_v3_through_the_given_collector(db_session: Session) -> No
         )
 
     assert source.validation_stage is ValidationStage.V3
+
+
+def host_source_at_v2(db_session: Session) -> "Source":
+    source = build_source(
+        key="threads-host",
+        access_method=AccessMethod.HOST_BROWSER,
+        endpoint_url="https://www.threads.com/search?q=AI%20chip&serp_type=default",
+        official_domain="threads.com",
+        validation_stage=ValidationStage.V2,
+        config={"mode": "threads", "probe_max_age_days": 14},
+    )
+    db_session.add(source)
+    db_session.flush()
+    return source
+
+
+def test_climb_with_the_default_factory_refuses_v3_for_host_sources(
+    db_session: Session, feed_fetcher: SafeFetcher
+) -> None:
+    source = host_source_at_v2(db_session)
+
+    with pytest.raises(HostOnlyStage, match="news-insight collect host"):
+        climb(db_session, source, fetcher=feed_fetcher, now=NOW)
+
+    assert source.validation_stage is ValidationStage.V2
+    assert not [e for e in source.validation_events if e.stage is ValidationStage.V3]
+
+
+def test_probe_reports_host_sources_as_not_run_here(
+    db_session: Session, feed_fetcher: SafeFetcher
+) -> None:
+    source = host_source_at_v2(db_session)
+
+    results = probe_source(source, fetcher=feed_fetcher, now=NOW)
+
+    assert [stage for stage, _ in results] == [
+        ValidationStage.V0,
+        ValidationStage.V1,
+        ValidationStage.V2,
+        ValidationStage.V3,
+    ]
+    v3 = results[3][1]
+    assert v3.skipped and not v3.passed
+    assert "news-insight collect host" in v3.reasons[0]

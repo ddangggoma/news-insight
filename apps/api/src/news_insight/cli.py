@@ -57,6 +57,7 @@ from news_insight.sources.portfolio import (
 )
 from news_insight.sources.quality import run_quality
 from news_insight.sources.service import (
+    HostOnlyStage,
     SourceNotFound,
     climb,
     get_source,
@@ -337,7 +338,11 @@ def validate(
     try:
         with session_scope() as session, _fetcher() as fetcher:
             source = get_source(session, key)
-            events = climb(session, source, fetcher=fetcher, now=datetime.now(UTC), until=until)
+            try:
+                events = climb(session, source, fetcher=fetcher, now=datetime.now(UTC), until=until)
+            except HostOnlyStage:
+                session.commit()  # keep the V0-V2 events climb recorded before the host-only stage
+                raise
             lines = [
                 f"{event.stage.value} {event.outcome.value}: {'; '.join(event.reasons) or 'ok'}"
                 for event in events
@@ -539,7 +544,8 @@ def dlq_dismiss(dead_letter_id: int) -> None:
 
 def _probe_line(source: Source, results: list[tuple[ValidationStage, CheckResult]]) -> str:
     marks = " ".join(
-        f"{stage.value}:{'ok' if result.passed else 'FAIL'}" for stage, result in results
+        f"{stage.value}:{'host' if result.skipped else 'ok' if result.passed else 'FAIL'}"
+        for stage, result in results
     )
     problems = "; ".join(
         f"{stage.value} {reason}" for stage, result in results for reason in result.reasons
@@ -549,7 +555,11 @@ def _probe_line(source: Source, results: list[tuple[ValidationStage, CheckResult
 
 
 def _ready(results: list[tuple[ValidationStage, CheckResult]]) -> bool:
-    return all(result.passed for stage, result in results if stage is not ValidationStage.V1)
+    return all(
+        result.passed or result.skipped
+        for stage, result in results
+        if stage is not ValidationStage.V1
+    )
 
 
 @sources_app.command("probe")
