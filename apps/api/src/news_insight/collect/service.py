@@ -1,7 +1,6 @@
 """Collect one source: rate budget → collector → seen-ledger ingest → schedule / retry / DLQ."""
 
 import logging
-from collections.abc import Callable
 from datetime import datetime, timedelta
 from urllib.parse import urlsplit
 
@@ -9,9 +8,9 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from news_insight.collect.context import collect_context
-from news_insight.collect.contracts import Collector, CollectorError
+from news_insight.collect.contracts import CollectorError
 from news_insight.collect.models import DeadLetter, FetchOutcome, FetchRun, SourceRuntime
-from news_insight.collect.registry import SUPPORTED_METHODS, collector_for
+from news_insight.collect.registry import SUPPORTED_METHODS, CollectorFactory, collector_for
 from news_insight.content.ingest import IngestStats, ingest_items
 from news_insight.content.models import Item
 from news_insight.net.safe_fetch import SafeFetcher
@@ -29,7 +28,6 @@ from news_insight.sources.enums import STAGE_ORDER, AccessMethod, SourceStatus, 
 from news_insight.sources.ladder import is_schedulable, pause_source
 from news_insight.sources.models import Source
 
-CollectorFactory = Callable[[AccessMethod, SafeFetcher], Collector]
 COLLECTABLE_STAGES = frozenset(STAGE_ORDER[STAGE_ORDER.index(ValidationStage.V3) :])
 LOCAL_RATE_LIMIT_DELAY = timedelta(seconds=60)
 MESSAGE_LIMIT = 2000
@@ -40,9 +38,10 @@ SECOND_STRIKE_CODES = frozenset({"blocked_mime"})
 MAX_RETRY_AFTER = timedelta(hours=24)
 
 
-def is_collectable(source: Source) -> bool:
-    """V3+ candidates collect in canary mode; active sources must be V6."""
-    if source.access_method not in SUPPORTED_METHODS:
+def is_collectable(source: Source, methods: frozenset[AccessMethod] = SUPPORTED_METHODS) -> bool:
+    """V3+ candidates collect in canary mode; active sources must be V6. The containers pass
+    their methods; the host passes HOST_METHODS (collect/host.py)."""
+    if source.access_method not in methods:
         return False
     if source.validation_stage not in COLLECTABLE_STAGES:
         return False
@@ -125,6 +124,7 @@ def collect_source(
     now: datetime,
     collector_factory: CollectorFactory = collector_for,
     gate: ProviderGate | None = None,
+    allow_methods: frozenset[AccessMethod] = SUPPORTED_METHODS,
 ) -> FetchRun:
     runtime = ensure_runtime(session, source, now)
     run = FetchRun(
@@ -139,7 +139,7 @@ def collect_source(
     runtime.last_attempt_at = now
     runtime.lease_until = None
 
-    if not is_collectable(source):
+    if not is_collectable(source, allow_methods):
         return _finish(session, run, now, error_code="not_collectable")
     domain = urlsplit(source.endpoint_url).hostname or ""
     provider = provider_host(source.endpoint_url) if gate is not None else None
