@@ -24,6 +24,8 @@ class CheckResult:
     passed: bool
     reasons: list[str] = field(default_factory=list)
     metrics: dict[str, Any] = field(default_factory=dict)
+    # not run here (e.g. a host-only stage): neither a pass nor a failure, and never recorded
+    skipped: bool = False
 
     @classmethod
     def from_reasons(

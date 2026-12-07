@@ -5,6 +5,7 @@ import pytest
 
 from news_insight.collect.contracts import CollectContext, CollectorError
 from news_insight.collect.crawler import CrawlerCollector
+from news_insight.collect.threads import parse_threads_blocks
 from tests.helpers import serving
 
 NOW = datetime(2026, 11, 18, 12, tzinfo=UTC)
@@ -37,7 +38,7 @@ def post(code="DfAbc1", *, hours_ago=2, text=TEXT, **extra):
     }
 
 
-def page(posts, *, container="searchResults"):
+def block(posts, *, container="searchResults"):
     edges = [{"node": {"thread": {"thread_items": [{"post": item}]}}} for item in posts]
     data = {
         "require": [
@@ -49,9 +50,14 @@ def page(posts, *, container="searchResults"):
             ]
         ]
     }
+    return json.dumps(data)
+
+
+def page(posts, *, container="searchResults"):
+    blocks = block(posts, container=container)
     return (
         '<html><script type="application/json" data-sjs>{"other": 1}</script>'
-        f'<script type="application/json" data-sjs>{json.dumps(data)}</script></html>'
+        f'<script type="application/json" data-sjs>{blocks}</script></html>'
     ).encode()
 
 
@@ -132,3 +138,22 @@ def test_sends_navigation_headers_with_our_own_user_agent():
     assert sent["sec-fetch-dest"] == "document"
     assert "Mozilla" not in sent["user-agent"]
     assert "cookie" not in sent
+
+
+def context(**config):
+    return CollectContext(endpoint_url=SEARCH, config={"mode": "threads", **config}, now=NOW)
+
+
+def test_parses_json_blocks_handed_over_by_a_browser():
+    result = parse_threads_blocks(['{"other": 1}', block([post()])], context(), where="ego")
+
+    assert [item.stable_id for item in result.items] == ["DfAbc1"]
+    assert result.status_code == 200
+
+
+def test_blocks_without_post_data_back_off_like_a_login_wall():
+    with pytest.raises(CollectorError) as caught:
+        parse_threads_blocks(['{"other": 1}'], context(), where="ego:https://www.threads.com/")
+
+    assert caught.value.code == "rate_limited" and caught.value.retry_after == 3600
+    assert "ego:https://www.threads.com/" in str(caught.value)

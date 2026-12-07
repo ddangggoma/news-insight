@@ -22142,7 +22142,7 @@ sources:
     name: 'Threads search: reasoning model'
     track: community
     category: open_social
-    access_method: crawler
+    access_method: host_browser
     endpoint_url: https://www.threads.com/search?q=reasoning%20model&serp_type=default
     official_domain: threads.com
     operator: Meta Platforms
@@ -22158,7 +22158,8 @@ sources:
       crawl_permitted: true
       robots_checked: true
       robots_note: 'threads.com robots.txt disallows all bots and its notice bans automated collection without permission; the user decided on 2026-11-19 to crawl it logged out at low volume for personal news monitoring while the official Threads API application is reviewed'
-      min_interval_minutes: 60
+      min_interval_minutes: 360
+      via: ego
       max_age_days: 14
       probe_max_age_days: 14
       quiet_days: 21
@@ -22220,7 +22221,7 @@ sources:
     name: 'Threads search: foundation model'
     track: community
     category: open_social
-    access_method: crawler
+    access_method: host_browser
     endpoint_url: https://www.threads.com/search?q=foundation%20model&serp_type=default
     official_domain: threads.com
     operator: Meta Platforms
@@ -22236,7 +22237,8 @@ sources:
       crawl_permitted: true
       robots_checked: true
       robots_note: 'threads.com robots.txt disallows all bots and its notice bans automated collection without permission; the user decided on 2026-11-19 to crawl it logged out at low volume for personal news monitoring while the official Threads API application is reviewed'
-      min_interval_minutes: 240
+      min_interval_minutes: 360
+      via: ego
       max_age_days: 14
       probe_max_age_days: 14
       quiet_days: 21
@@ -22246,7 +22248,7 @@ sources:
     name: 'Threads search: small language model'
     track: community
     category: open_social
-    access_method: crawler
+    access_method: host_browser
     endpoint_url: https://www.threads.com/search?q=small%20language%20model&serp_type=default
     official_domain: threads.com
     operator: Meta Platforms
@@ -22262,7 +22264,8 @@ sources:
       crawl_permitted: true
       robots_checked: true
       robots_note: 'threads.com robots.txt disallows all bots and its notice bans automated collection without permission; the user decided on 2026-11-19 to crawl it logged out at low volume for personal news monitoring while the official Threads API application is reviewed'
-      min_interval_minutes: 240
+      min_interval_minutes: 360
+      via: ego
       max_age_days: 14
       probe_max_age_days: 14
       quiet_days: 21
@@ -22484,7 +22487,7 @@ sources:
     name: 'Threads search: multi-agent'
     track: community
     category: open_social
-    access_method: crawler
+    access_method: host_browser
     endpoint_url: https://www.threads.com/search?q=multi-agent&serp_type=default
     official_domain: threads.com
     operator: Meta Platforms
@@ -22500,7 +22503,8 @@ sources:
       crawl_permitted: true
       robots_checked: true
       robots_note: 'threads.com robots.txt disallows all bots and its notice bans automated collection without permission; the user decided on 2026-11-19 to crawl it logged out at low volume for personal news monitoring while the official Threads API application is reviewed'
-      min_interval_minutes: 240
+      min_interval_minutes: 360
+      via: ego
       max_age_days: 14
       probe_max_age_days: 14
       quiet_days: 21
@@ -22776,7 +22780,7 @@ sources:
     name: 'Threads search: fine-tuning'
     track: community
     category: open_social
-    access_method: crawler
+    access_method: host_browser
     endpoint_url: https://www.threads.com/search?q=fine-tuning&serp_type=default
     official_domain: threads.com
     operator: Meta Platforms
@@ -22792,7 +22796,8 @@ sources:
       crawl_permitted: true
       robots_checked: true
       robots_note: 'threads.com robots.txt disallows all bots and its notice bans automated collection without permission; the user decided on 2026-11-19 to crawl it logged out at low volume for personal news monitoring while the official Threads API application is reviewed'
-      min_interval_minutes: 240
+      min_interval_minutes: 360
+      via: ego
       max_age_days: 14
       probe_max_age_days: 14
       quiet_days: 21
@@ -22802,7 +22807,7 @@ sources:
     name: 'Threads search: retrieval augmented generation'
     track: community
     category: open_social
-    access_method: crawler
+    access_method: host_browser
     endpoint_url: https://www.threads.com/search?q=retrieval%20augmented%20generation&serp_type=default
     official_domain: threads.com
     operator: Meta Platforms
@@ -22818,7 +22823,8 @@ sources:
       crawl_permitted: true
       robots_checked: true
       robots_note: 'threads.com robots.txt disallows all bots and its notice bans automated collection without permission; the user decided on 2026-11-19 to crawl it logged out at low volume for personal news monitoring while the official Threads API application is reviewed'
-      min_interval_minutes: 240
+      min_interval_minutes: 360
+      via: ego
       max_age_days: 14
       probe_max_age_days: 14
       quiet_days: 21
@@ -22880,7 +22886,7 @@ sources:
     name: 'Threads search: synthetic data'
     track: community
     category: open_social
-    access_method: crawler
+    access_method: host_browser
     endpoint_url: https://www.threads.com/search?q=synthetic%20data&serp_type=default
     official_domain: threads.com
     operator: Meta Platforms
@@ -22896,7 +22902,8 @@ sources:
       crawl_permitted: true
       robots_checked: true
       robots_note: 'threads.com robots.txt disallows all bots and its notice bans automated collection without permission; the user decided on 2026-11-19 to crawl it logged out at low volume for personal news monitoring while the official Threads API application is reviewed'
-      min_interval_minutes: 240
+      min_interval_minutes: 360
+      via: ego
       max_age_days: 14
       probe_max_age_days: 14
       quiet_days: 21
@@ -22906,7 +22913,7 @@ sources:
     name: 'Threads search: AI quantization'
     track: community
     category: open_social
-    access_method: crawler
+    access_method: host_browser
     endpoint_url: https://www.threads.com/search?q=AI%20quantization&serp_type=default
     official_domain: threads.com
     operator: Meta Platforms
@@ -22922,7 +22929,8 @@ sources:
       crawl_permitted: true
       robots_checked: true
       robots_note: 'threads.com robots.txt disallows all bots and its notice bans automated collection without permission; the user decided on 2026-11-19 to crawl it logged out at low volume for personal news monitoring while the official Threads API application is reviewed'
-      min_interval_minutes: 240
+      min_interval_minutes: 360
+      via: ego
       max_age_days: 14
       probe_max_age_days: 14
       quiet_days: 21
@@ -22958,7 +22966,7 @@ sources:
     name: 'Threads search: on-device AI'
     track: community
     category: open_social
-    access_method: crawler
+    access_method: host_browser
     endpoint_url: https://www.threads.com/search?q=on-device%20AI&serp_type=default
     official_domain: threads.com
     operator: Meta Platforms
@@ -22974,7 +22982,8 @@ sources:
       crawl_permitted: true
       robots_checked: true
       robots_note: 'threads.com robots.txt disallows all bots and its notice bans automated collection without permission; the user decided on 2026-11-19 to crawl it logged out at low volume for personal news monitoring while the official Threads API application is reviewed'
-      min_interval_minutes: 60
+      min_interval_minutes: 360
+      via: ego
       max_age_days: 14
       probe_max_age_days: 14
       quiet_days: 21
@@ -23012,7 +23021,7 @@ sources:
     name: 'Threads search: AI smartphone'
     track: community
     category: open_social
-    access_method: crawler
+    access_method: host_browser
     endpoint_url: https://www.threads.com/search?q=AI%20smartphone&serp_type=default
     official_domain: threads.com
     operator: Meta Platforms
@@ -23028,7 +23037,8 @@ sources:
       crawl_permitted: true
       robots_checked: true
       robots_note: 'threads.com robots.txt disallows all bots and its notice bans automated collection without permission; the user decided on 2026-11-19 to crawl it logged out at low volume for personal news monitoring while the official Threads API application is reviewed'
-      min_interval_minutes: 60
+      min_interval_minutes: 360
+      via: ego
       max_age_days: 14
       probe_max_age_days: 14
       quiet_days: 21
@@ -23093,7 +23103,7 @@ sources:
     name: 'Threads search: AI accelerator'
     track: community
     category: open_social
-    access_method: crawler
+    access_method: host_browser
     endpoint_url: https://www.threads.com/search?q=AI%20accelerator&serp_type=default
     official_domain: threads.com
     operator: Meta Platforms
@@ -23109,7 +23119,8 @@ sources:
       crawl_permitted: true
       robots_checked: true
       robots_note: 'threads.com robots.txt disallows all bots and its notice bans automated collection without permission; the user decided on 2026-11-19 to crawl it logged out at low volume for personal news monitoring while the official Threads API application is reviewed'
-      min_interval_minutes: 240
+      min_interval_minutes: 360
+      via: ego
       max_age_days: 14
       probe_max_age_days: 14
       quiet_days: 21
@@ -23120,7 +23131,7 @@ sources:
     name: 'Threads search: AI wearable'
     track: community
     category: open_social
-    access_method: crawler
+    access_method: host_browser
     endpoint_url: https://www.threads.com/search?q=AI%20wearable&serp_type=default
     official_domain: threads.com
     operator: Meta Platforms
@@ -23136,7 +23147,8 @@ sources:
       crawl_permitted: true
       robots_checked: true
       robots_note: 'threads.com robots.txt disallows all bots and its notice bans automated collection without permission; the user decided on 2026-11-19 to crawl it logged out at low volume for personal news monitoring while the official Threads API application is reviewed'
-      min_interval_minutes: 240
+      min_interval_minutes: 360
+      via: ego
       max_age_days: 14
       probe_max_age_days: 14
       quiet_days: 21
@@ -23278,7 +23290,7 @@ sources:
     name: 'Threads search: semiconductor foundry'
     track: community
     category: open_social
-    access_method: crawler
+    access_method: host_browser
     endpoint_url: https://www.threads.com/search?q=semiconductor%20foundry&serp_type=default
     official_domain: threads.com
     operator: Meta Platforms
@@ -23294,7 +23306,8 @@ sources:
       crawl_permitted: true
       robots_checked: true
       robots_note: 'threads.com robots.txt disallows all bots and its notice bans automated collection without permission; the user decided on 2026-11-19 to crawl it logged out at low volume for personal news monitoring while the official Threads API application is reviewed'
-      min_interval_minutes: 240
+      min_interval_minutes: 360
+      via: ego
       max_age_days: 14
       probe_max_age_days: 14
       quiet_days: 21
@@ -23304,7 +23317,7 @@ sources:
     name: 'Threads search: advanced packaging'
     track: community
     category: open_social
-    access_method: crawler
+    access_method: host_browser
     endpoint_url: https://www.threads.com/search?q=advanced%20packaging&serp_type=default
     official_domain: threads.com
     operator: Meta Platforms
@@ -23320,7 +23333,8 @@ sources:
       crawl_permitted: true
       robots_checked: true
       robots_note: 'threads.com robots.txt disallows all bots and its notice bans automated collection without permission; the user decided on 2026-11-19 to crawl it logged out at low volume for personal news monitoring while the official Threads API application is reviewed'
-      min_interval_minutes: 240
+      min_interval_minutes: 360
+      via: ego
       max_age_days: 14
       probe_max_age_days: 14
       quiet_days: 21
@@ -23356,7 +23370,7 @@ sources:
     name: 'Threads search: 2nm process'
     track: community
     category: open_social
-    access_method: crawler
+    access_method: host_browser
     endpoint_url: https://www.threads.com/search?q=2nm%20process&serp_type=default
     official_domain: threads.com
     operator: Meta Platforms
@@ -23372,7 +23386,8 @@ sources:
       crawl_permitted: true
       robots_checked: true
       robots_note: 'threads.com robots.txt disallows all bots and its notice bans automated collection without permission; the user decided on 2026-11-19 to crawl it logged out at low volume for personal news monitoring while the official Threads API application is reviewed'
-      min_interval_minutes: 240
+      min_interval_minutes: 360
+      via: ego
       max_age_days: 14
       probe_max_age_days: 14
       quiet_days: 21
@@ -23382,7 +23397,7 @@ sources:
     name: 'Threads search: EUV lithography'
     track: community
     category: open_social
-    access_method: crawler
+    access_method: host_browser
     endpoint_url: https://www.threads.com/search?q=EUV%20lithography&serp_type=default
     official_domain: threads.com
     operator: Meta Platforms
@@ -23398,7 +23413,8 @@ sources:
       crawl_permitted: true
       robots_checked: true
       robots_note: 'threads.com robots.txt disallows all bots and its notice bans automated collection without permission; the user decided on 2026-11-19 to crawl it logged out at low volume for personal news monitoring while the official Threads API application is reviewed'
-      min_interval_minutes: 240
+      min_interval_minutes: 360
+      via: ego
       max_age_days: 14
       probe_max_age_days: 14
       quiet_days: 21
@@ -23567,7 +23583,7 @@ sources:
     name: 'Threads search: GPU cluster'
     track: community
     category: open_social
-    access_method: crawler
+    access_method: host_browser
     endpoint_url: https://www.threads.com/search?q=GPU%20cluster&serp_type=default
     official_domain: threads.com
     operator: Meta Platforms
@@ -23583,7 +23599,8 @@ sources:
       crawl_permitted: true
       robots_checked: true
       robots_note: 'threads.com robots.txt disallows all bots and its notice bans automated collection without permission; the user decided on 2026-11-19 to crawl it logged out at low volume for personal news monitoring while the official Threads API application is reviewed'
-      min_interval_minutes: 240
+      min_interval_minutes: 360
+      via: ego
       max_age_days: 14
       probe_max_age_days: 14
       quiet_days: 21
@@ -23810,7 +23827,7 @@ sources:
     name: 'Threads search: robot foundation model'
     track: community
     category: open_social
-    access_method: crawler
+    access_method: host_browser
     endpoint_url: https://www.threads.com/search?q=robot%20foundation%20model&serp_type=default
     official_domain: threads.com
     operator: Meta Platforms
@@ -23826,7 +23843,8 @@ sources:
       crawl_permitted: true
       robots_checked: true
       robots_note: 'threads.com robots.txt disallows all bots and its notice bans automated collection without permission; the user decided on 2026-11-19 to crawl it logged out at low volume for personal news monitoring while the official Threads API application is reviewed'
-      min_interval_minutes: 240
+      min_interval_minutes: 360
+      via: ego
       max_age_days: 14
       probe_max_age_days: 14
       quiet_days: 21
@@ -23918,7 +23936,7 @@ sources:
     name: 'Threads search: dexterous robot'
     track: community
     category: open_social
-    access_method: crawler
+    access_method: host_browser
     endpoint_url: https://www.threads.com/search?q=dexterous%20robot&serp_type=default
     official_domain: threads.com
     operator: Meta Platforms
@@ -23934,7 +23952,8 @@ sources:
       crawl_permitted: true
       robots_checked: true
       robots_note: 'threads.com robots.txt disallows all bots and its notice bans automated collection without permission; the user decided on 2026-11-19 to crawl it logged out at low volume for personal news monitoring while the official Threads API application is reviewed'
-      min_interval_minutes: 240
+      min_interval_minutes: 360
+      via: ego
       max_age_days: 14
       probe_max_age_days: 14
       quiet_days: 21
@@ -23945,7 +23964,7 @@ sources:
     name: 'Threads search: robotic exoskeleton'
     track: community
     category: open_social
-    access_method: crawler
+    access_method: host_browser
     endpoint_url: https://www.threads.com/search?q=robotic%20exoskeleton&serp_type=default
     official_domain: threads.com
     operator: Meta Platforms
@@ -23961,7 +23980,8 @@ sources:
       crawl_permitted: true
       robots_checked: true
       robots_note: 'threads.com robots.txt disallows all bots and its notice bans automated collection without permission; the user decided on 2026-11-19 to crawl it logged out at low volume for personal news monitoring while the official Threads API application is reviewed'
-      min_interval_minutes: 240
+      min_interval_minutes: 360
+      via: ego
       max_age_days: 14
       probe_max_age_days: 14
       quiet_days: 21
@@ -24026,7 +24046,7 @@ sources:
     name: 'Threads search: software defined vehicle'
     track: community
     category: open_social
-    access_method: crawler
+    access_method: host_browser
     endpoint_url: https://www.threads.com/search?q=software%20defined%20vehicle&serp_type=default
     official_domain: threads.com
     operator: Meta Platforms
@@ -24042,7 +24062,8 @@ sources:
       crawl_permitted: true
       robots_checked: true
       robots_note: 'threads.com robots.txt disallows all bots and its notice bans automated collection without permission; the user decided on 2026-11-19 to crawl it logged out at low volume for personal news monitoring while the official Threads API application is reviewed'
-      min_interval_minutes: 240
+      min_interval_minutes: 360
+      via: ego
       max_age_days: 14
       probe_max_age_days: 14
       quiet_days: 21
@@ -24080,7 +24101,7 @@ sources:
     name: 'Threads search: solid-state battery'
     track: community
     category: open_social
-    access_method: crawler
+    access_method: host_browser
     endpoint_url: https://www.threads.com/search?q=solid-state%20battery&serp_type=default
     official_domain: threads.com
     operator: Meta Platforms
@@ -24096,7 +24117,8 @@ sources:
       crawl_permitted: true
       robots_checked: true
       robots_note: 'threads.com robots.txt disallows all bots and its notice bans automated collection without permission; the user decided on 2026-11-19 to crawl it logged out at low volume for personal news monitoring while the official Threads API application is reviewed'
-      min_interval_minutes: 240
+      min_interval_minutes: 360
+      via: ego
       max_age_days: 14
       probe_max_age_days: 14
       quiet_days: 21
@@ -24419,7 +24441,7 @@ sources:
     name: 'Threads search: Matter protocol'
     track: community
     category: open_social
-    access_method: crawler
+    access_method: host_browser
     endpoint_url: https://www.threads.com/search?q=Matter%20protocol&serp_type=default
     official_domain: threads.com
     operator: Meta Platforms
@@ -24435,7 +24457,8 @@ sources:
       crawl_permitted: true
       robots_checked: true
       robots_note: 'threads.com robots.txt disallows all bots and its notice bans automated collection without permission; the user decided on 2026-11-19 to crawl it logged out at low volume for personal news monitoring while the official Threads API application is reviewed'
-      min_interval_minutes: 240
+      min_interval_minutes: 360
+      via: ego
       max_age_days: 14
       probe_max_age_days: 14
       quiet_days: 21
@@ -24679,7 +24702,7 @@ sources:
     name: 'Threads search: neuromorphic computing'
     track: community
     category: open_social
-    access_method: crawler
+    access_method: host_browser
     endpoint_url: https://www.threads.com/search?q=neuromorphic%20computing&serp_type=default
     official_domain: threads.com
     operator: Meta Platforms
@@ -24695,7 +24718,8 @@ sources:
       crawl_permitted: true
       robots_checked: true
       robots_note: 'threads.com robots.txt disallows all bots and its notice bans automated collection without permission; the user decided on 2026-11-19 to crawl it logged out at low volume for personal news monitoring while the official Threads API application is reviewed'
-      min_interval_minutes: 240
+      min_interval_minutes: 360
+      via: ego
       max_age_days: 14
       probe_max_age_days: 14
       quiet_days: 21

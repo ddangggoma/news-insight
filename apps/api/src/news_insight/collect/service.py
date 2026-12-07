@@ -1,7 +1,6 @@
 """Collect one source: rate budget → collector → seen-ledger ingest → schedule / retry / DLQ."""
 
 import logging
-from collections.abc import Callable
 from datetime import datetime, timedelta
 from urllib.parse import urlsplit
 
@@ -9,9 +8,14 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from news_insight.collect.context import collect_context
-from news_insight.collect.contracts import Collector, CollectorError
+from news_insight.collect.contracts import CollectorError
 from news_insight.collect.models import DeadLetter, FetchOutcome, FetchRun, SourceRuntime
-from news_insight.collect.registry import SUPPORTED_METHODS, collector_for
+from news_insight.collect.registry import (
+    HOST_METHODS,
+    SUPPORTED_METHODS,
+    CollectorFactory,
+    collector_for,
+)
 from news_insight.content.ingest import IngestStats, ingest_items
 from news_insight.content.models import Item
 from news_insight.net.safe_fetch import SafeFetcher
@@ -22,27 +26,33 @@ from news_insight.scheduling.policy import (
     next_interval,
     retry_delay,
 )
-from news_insight.scheduling.providers import ProviderGate, min_interval, provider_host
+from news_insight.scheduling.providers import ProviderGate, source_min_interval, source_provider
 from news_insight.scheduling.redis_guards import RateLimiter
 from news_insight.secrets import SecretError
 from news_insight.sources.enums import STAGE_ORDER, AccessMethod, SourceStatus, ValidationStage
 from news_insight.sources.ladder import is_schedulable, pause_source
 from news_insight.sources.models import Source
 
-CollectorFactory = Callable[[AccessMethod, SafeFetcher], Collector]
 COLLECTABLE_STAGES = frozenset(STAGE_ORDER[STAGE_ORDER.index(ValidationStage.V3) :])
 LOCAL_RATE_LIMIT_DELAY = timedelta(seconds=60)
 MESSAGE_LIMIT = 2000
 log = logging.getLogger(__name__)
 PAUSING_CODES = frozenset({"selector_drift", "config_error"})
+# The host browser's own trouble (ego lite down, the Threads account needing a person) says
+# nothing about a source: for a host-browser source it only delays the next try, with no
+# retry count, dead letter or pause (a night's outage would pause all 24 for good, because
+# `unavailable` is not a transient pause code). collect/host.py backs the browser off and
+# stops the run; the 7-day trip (collect/ego.py) stops account_blocked.
+BROWSER_CODES = frozenset({"unavailable", "account_blocked"})
 # A wrong content type is often a temporary maintenance or consent page: two strikes, not one.
 SECOND_STRIKE_CODES = frozenset({"blocked_mime"})
 MAX_RETRY_AFTER = timedelta(hours=24)
 
 
-def is_collectable(source: Source) -> bool:
-    """V3+ candidates collect in canary mode; active sources must be V6."""
-    if source.access_method not in SUPPORTED_METHODS:
+def is_collectable(source: Source, methods: frozenset[AccessMethod] = SUPPORTED_METHODS) -> bool:
+    """V3+ candidates collect in canary mode; active sources must be V6. The containers pass
+    their methods; the host passes HOST_METHODS (collect/host.py)."""
+    if source.access_method not in methods:
         return False
     if source.validation_stage not in COLLECTABLE_STAGES:
         return False
@@ -125,6 +135,7 @@ def collect_source(
     now: datetime,
     collector_factory: CollectorFactory = collector_for,
     gate: ProviderGate | None = None,
+    allow_methods: frozenset[AccessMethod] = SUPPORTED_METHODS,
 ) -> FetchRun:
     runtime = ensure_runtime(session, source, now)
     run = FetchRun(
@@ -139,12 +150,15 @@ def collect_source(
     runtime.last_attempt_at = now
     runtime.lease_until = None
 
-    if not is_collectable(source):
+    if not is_collectable(source, allow_methods):
         return _finish(session, run, now, error_code="not_collectable")
     domain = urlsplit(source.endpoint_url).hostname or ""
-    provider = provider_host(source.endpoint_url) if gate is not None else None
+    provider = (
+        source_provider(source.access_method, source.endpoint_url) if gate is not None else None
+    )
     if provider is not None and gate is not None:
         # one budget and one back-off for every source on a shared API (OpenAlex, Crossref)
+        # or on the host browser's own ego:threads budget
         waiting = gate.backoff_seconds(provider)
         if waiting:
             runtime.next_due_at = now + timedelta(seconds=waiting)
@@ -201,7 +215,8 @@ def collect_source(
     )
     runtime.interval_seconds = max(
         next_interval(source.poll_class, runtime.interval_seconds, idle=idle, new_items=stats.new),
-        min_interval(source.endpoint_url),  # a shared API's daily budget split over its sources
+        # a shared API's (or the ego:threads host browser's) daily budget split over its sources
+        source_min_interval(source.access_method, source.endpoint_url),
         source_floor(source),
     )
     runtime.consecutive_failures = 0
@@ -237,6 +252,12 @@ def _handle_failure(
     run.outcome = FetchOutcome.FAILED
     run.http_status = exc.status_code
     run.error_message = message
+    if source.access_method in HOST_METHODS and exc.code in BROWSER_CODES:
+        delay = timedelta(seconds=retry_delay(1))
+        if exc.retry_after:
+            delay = max(delay, min(timedelta(seconds=exc.retry_after), MAX_RETRY_AFTER))
+        runtime.next_due_at = now + delay
+        return _finish(session, run, now, error_code=exc.code)
     pauses = exc.code in PAUSING_CODES or (
         exc.code.startswith("blocked_") and exc.code not in SECOND_STRIKE_CODES
     )

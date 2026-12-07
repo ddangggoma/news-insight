@@ -25,6 +25,9 @@ class AccessMethod(StrEnum):
     ATPROTO = "atproto"
     ACTIVITYPUB = "activitypub"
     RESEARCH_API = "research_api"
+    # a logged-in browser on the host (ego lite, collect/ego.py): never claimed or validated by
+    # the containers, only by `news-insight collect host` (2026-12-07 Threads pilot)
+    HOST_BROWSER = "host_browser"
 
 
 class StorageRight(StrEnum):
