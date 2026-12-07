@@ -186,3 +186,28 @@ def test_prune_retires_removed_sources_and_reseed_revives(
     assert back.revived == ["other-news"]
     assert source.status is SourceStatus.CANDIDATE and source.paused_reason is None
     assert source.validation_stage is ValidationStage.UNVERIFIED
+
+
+EGO_SLUGS = {
+    "2nm-process", "advanced-packaging", "ai-accelerator", "ai-quantization", "ai-smartphone",
+    "ai-wearable", "dexterous-robot", "euv-lithography", "fine-tuning", "foundation-model",
+    "gpu-cluster", "matter-protocol", "multi-agent", "neuromorphic-computing", "on-device-ai",
+    "reasoning-model", "retrieval-augmented-generation", "robot-foundation-model",
+    "robotic-exoskeleton", "semiconductor-foundry", "small-language-model",
+    "software-defined-vehicle", "solid-state-battery", "synthetic-data",
+}  # fmt: skip
+
+
+def test_the_ego_pilot_moves_only_the_zero_result_keywords() -> None:
+    host = {
+        entry.key: entry
+        for entry in load_catalog().sources
+        if entry.access_method is AccessMethod.HOST_BROWSER
+    }
+
+    assert set(host) == {f"threads-search-{slug}" for slug in EGO_SLUGS}
+    for entry in host.values():
+        assert entry.config["mode"] == "threads"
+        assert entry.config["via"] == "ego"
+        assert entry.config["min_interval_minutes"] == 360
+        assert entry.endpoint_url.startswith("https://www.threads.com/search?q=")
