@@ -11,6 +11,8 @@
 6. ego lite를 로그인 항목에 넣는다. `ego-browser upgrade`는 손으로만, 올린 뒤 부록 A의 확인을 다시 한다.
 
 ## 2. 켜기
+게이트: 부록 A를 모두 채우고 확인하기 전에는 `THREADS_EGO_ENABLED=true`로 켜지 않는다.
+
 1. live `.env`에 `THREADS_EGO_ENABLED=true`.
 2. launchd 등록 (`NEWS_INSIGHT-live`에서 실행, dev 트리 경로를 넣지 않는다. 다시 해도 된다):
    ```bash
@@ -29,6 +31,7 @@
 ## 3. 멈춤 장치
 - 로그인 화면·checkpoint·정지 문구·사람 개입·프로필 없음 → 7일 정지(`ego:threads:tripped`) + ntfy/Telegram(채널 없으면 로그).
 - 해제: ego 창에서 계정 상태를 확인한 뒤 `cd apps/api && uv run --env-file ../../.env news-insight collect host --reset-trip`.
+- 정지 키의 TTL은 7일이다. 손대지 않으면 7일 뒤 저절로 풀리고, 그 전에 풀려면 `--reset-trip`을 쓴다. 풀린 뒤에도 계정 문제가 그대로면 다시 한 번 방문해 다시 정지된다.
 - 24시간 무수집이면 하루 한 번 알림(ego lite 꺼짐, 맥 재부팅 등).
 
 ## 4. 평가 (2주)
@@ -38,8 +41,13 @@
 
 ## 5. 롤백
 1. `launchctl unload ~/Library/LaunchAgents/com.newsinsight.threads-ego.plist` 후 plist 삭제, `.env`에서 `THREADS_EGO_ENABLED=false`.
-2. 카탈로그의 24곳 `access_method`를 `crawler`로 되돌리는 PR → 배포 → `scripts/dev.sh sources-seed`.
-3. 실패로 끝나면 `collect/ego.py`·`collect/host.py`와 `HOST_BROWSER` 관련 코드를 지우는 PR.
+2. 순서는 데이터 먼저, 코드는 나중이다. 이 브랜치 이전 코드는 `access_method='host_browser'` 행을 읽지 못한다(SAEnum `LookupError`, `seed_catalog`도 실패). 그래서 카탈로그의 24곳 `access_method`를 `crawler`로 되돌리는 PR → 배포 → `scripts/dev.sh sources-seed`를 먼저 끝내고, 그 뒤에 코드를 되돌린다.
+3. 급할 때: 코드를 되돌리기 전에 live Postgres에서 먼저 실행한다.
+   ```sql
+   UPDATE sources SET access_method='crawler' WHERE access_method='host_browser';
+   ```
+4. 배포할 때 `sources-seed`는 컨테이너가 다시 뜬 뒤에만 돌린다(옛 컨테이너가 새 카탈로그를 읽지 않도록).
+5. 실패로 끝나면 `collect/ego.py`·`collect/host.py`와 `HOST_BROWSER` 관련 코드를 지우는 PR.
 
 ## 부록 A. 0단계 확인 결과
 
@@ -58,7 +66,14 @@
 - [ ] `ego.listProfiles()`가 프로필 id에 쓰는 키: ____
 - [ ] `taskSpace(id)` 뒤에 `task.spaceId`가 있는지: ____
 - [ ] `page.waitForFunction(fn, arg, {timeout})`이 timeout을 지키는지 (Playwright 인자 순서): ____
+- [ ] `ego-browser nodejs`가 최상위 `await` / ESM을 받는지: ____
+- [ ] `ego.listProfiles()` 반환 모양 (`{profiles:[…]}`인지 배열인지; 스크립트는 둘 다 받는다): ____
+- [ ] `createTaskSpace(name, profileId)`가 정말 프로필을 고정하는지 (만든 space의 프로필을 확인): ____
 
 ### A-3. 로그아웃 상태
 - [ ] /login으로 리다이렉트 없이 로그아웃된 세션이 어떻게 보이는지: ____
   - 현재 이 경우는 정지(trip)가 아니라 `rate_limited`로 끝난다. 관찰 결과에 따라 신호를 추가할지 판단한다.
+
+## 6. 위험·메모
+- 로그인한 브라우저는 로그아웃 상태의 크롤(collect/threads.py)과 같은 맥 IP를 쓴다. 합치면 하루 약 900건 요청이다. 한쪽이 막히면 다른 쪽도 의심한다.
+- ego lite가 꺼져 있거나 API가 바뀌면 실행이 `unavailable`로 끝난다. 이때 `ego:threads` 예산을 10분 뒤로 미루고 그 실행을 멈춘다. 출처는 재시도 횟수·dead letter·일시정지에 쓰이지 않는다.
