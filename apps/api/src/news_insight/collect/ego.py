@@ -18,7 +18,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Protocol, TypeGuard
 from urllib.parse import urlsplit
 
 import redis
@@ -57,22 +57,36 @@ SCRIPT = r"""
 const INPUT = __INPUT__;
 const report = (value) => console.log("NI_RESULT " + JSON.stringify(value));
 
-async function ownSpace() {
+const HUMAN_OWNERS = ["user", "agentDelegatedToUser"];
+
+// The one dedicated profile, or null when it is gone or ambiguous.
+async function pilotProfile() {
+  const listed = await ego.listProfiles();
+  const matches = ((listed && listed.profiles) || []).filter((p) => p?.name === INPUT.profile);
+  return { profile: matches.length === 1 ? matches[0] : null, matches: matches.length };
+}
+
+// The saved space, only if it is still ours: "user" when a person owns it, null when it is
+// missing or is not the pilot's space (wrong name or profile): never touched, never closed.
+async function ownSpace(profile) {
   if (INPUT.space_id === null) return null;
-  const entry = (await listTaskSpaces()).find((space) => space.id === INPUT.space_id);
+  const spaces = (await listTaskSpaces()) || [];
+  const entry = spaces.find((space) => String(space?.id) === String(INPUT.space_id));
   if (!entry) return null;
-  if (entry.ownership === "user" || entry.ownership === "agentDelegatedToUser") return "user";
-  return await taskSpace(INPUT.space_id);
+  if (HUMAN_OWNERS.includes(entry.ownership)) return "user";
+  if (entry.name !== INPUT.space_name) return null;
+  const owner = entry.profileId ?? entry.profile_id ?? entry.profile?.id;
+  if (owner !== undefined && owner !== null && String(owner) !== String(profile.id)) return null;
+  return await taskSpace(entry.id);
 }
 
 async function visit() {
-  let task = await ownSpace();
+  const { profile, matches } = await pilotProfile();
+  if (profile === null) return { error: "profile_missing", matches };
+  let task = await ownSpace(profile);
   if (task === "user") return { error: "needs_user" };
   if (task === null) {
-    const { profiles } = await ego.listProfiles();
-    const matches = profiles.filter((profile) => profile.name === INPUT.profile);
-    if (matches.length !== 1) return { error: "profile_missing", matches: matches.length };
-    const created = await ego.createTaskSpace(INPUT.space_name, matches[0].id);
+    const created = await ego.createTaskSpace(INPUT.space_name, profile.id);
     task = await taskSpace(created.id);
   }
   const page = (await task.pages())[0] ?? (await task.newPage());
@@ -94,7 +108,10 @@ async function visit() {
       blocks.push(text);
       total += text.length;
     }
-    const head = (document.body ? document.body.innerText : "").slice(0, 2000).toLowerCase();
+    const head = (document.body ? document.body.innerText : "")
+      .slice(0, 2000)
+      .toLowerCase()
+      .replace(/[\u2018\u2019]/g, "'");
     return {
       url: location.href,
       title: document.title,
@@ -111,7 +128,9 @@ async function visit() {
 }
 
 async function finish() {
-  const task = await ownSpace();
+  const { profile } = await pilotProfile();
+  if (profile === null) return { finished: false };
+  const task = await ownSpace(profile);
   if (task === null || task === "user") return { finished: false };
   await task.finish({ keep: [] });
   return { finished: true };
@@ -154,6 +173,25 @@ class PageReader(Protocol):
     def finish(self) -> None: ...
 
 
+def _valid_space(value: object) -> TypeGuard[int | str]:
+    if isinstance(value, bool):
+        return False
+    return isinstance(value, int) or (isinstance(value, str) and value != "")
+
+
+def human_signal(answer: dict[str, Any]) -> str | None:
+    """Why this result needs a person (a wall, a blocked path, ego's own error), else None."""
+    error = answer.get("error")
+    if error in HUMAN_ERRORS:
+        return str(error)
+    path = urlsplit(str(answer.get("url") or "")).path
+    if any(path.startswith(prefix) for prefix in BLOCKED_PATHS):
+        return f"redirected to {path}"
+    if answer.get("wall") is True:
+        return "login, checkpoint or suspension notice on the page"
+    return None
+
+
 class EgoRunner:
     """Runs the fixed script through `ego-browser nodejs`, one page per call."""
 
@@ -165,20 +203,24 @@ class EgoRunner:
         state_path: Path,
         timeout: float = TIMEOUT_SECONDS,
         run: Run = subprocess.run,
+        trip: "EgoTrip | None" = None,
     ) -> None:
         self._binary, self._profile, self._state = binary, profile, state_path
-        self._timeout, self._run = timeout, run
+        self._timeout, self._run, self._trip = timeout, run, trip
 
     def visit(self, url: str) -> EgoPage:
         answer = self._call({"action": "visit", "url": url})
         error = answer.get("error")
-        if error in HUMAN_ERRORS:
-            raise EgoNeedsHuman(str(error))
         if error:
-            raise EgoUnavailable(f"{error}: {answer.get('message') or ''}".strip())
+            code = answer.get("code")
+            label = f"{error} ({code})" if code else str(error)
+            raise EgoUnavailable(f"{label}: {answer.get('message') or ''}".strip())
         space = answer.get("space_id")
-        if isinstance(space, int) and not isinstance(space, bool):
-            self._save_space(space)
+        if _valid_space(space):
+            try:
+                self._save_space(space)
+            except OSError as exc:
+                logger.warning("ego space id not saved, the next run makes a new space: %s", exc)
         blocks = [text for text in answer.get("blocks") or [] if isinstance(text, str)]
         return EgoPage(
             url=str(answer.get("url") or ""),
@@ -189,6 +231,8 @@ class EgoRunner:
 
     def finish(self) -> None:
         """Close the space's tabs at the end of a run; never fails the run."""
+        if self._trip is not None and self._trip.active() is not None:
+            return
         try:
             self._call({"action": "finish"})
         except (EgoNeedsHuman, EgoUnavailable) as exc:
@@ -217,6 +261,8 @@ class EgoRunner:
             )
         except FileNotFoundError as exc:
             raise EgoUnavailable(f"{self._binary} not found") from exc
+        except OSError as exc:  # not executable, bad interpreter, ...: a host problem, not a trip
+            raise EgoUnavailable(f"cannot start {self._binary}: {exc}") from exc
         except subprocess.TimeoutExpired as exc:
             raise EgoUnavailable(f"ego-browser timed out after {self._timeout:.0f}s") from exc
         lines = (done.stdout or "").splitlines()
@@ -224,25 +270,33 @@ class EgoRunner:
             if line.startswith(NOTICE_PREFIX):
                 logger.warning("%s", line)
         results = [line[len(RESULT_PREFIX) :] for line in lines if line.startswith(RESULT_PREFIX)]
-        if done.returncode != 0 or not results:
+        answer = self._parse(results[-1]) if results else None
+        if answer is not None:
+            # a human-needed signal wins over the exit code: never visit again on a bad exit
+            signal = human_signal(answer)
+            if signal is not None:
+                raise EgoNeedsHuman(signal)
+        if done.returncode != 0 or answer is None:
             tail = (done.stderr or done.stdout or "")[-300:]
             raise EgoUnavailable(f"ego-browser exited {done.returncode}: {tail}")
-        try:
-            answer = json.loads(results[-1])
-        except ValueError as exc:
-            raise EgoUnavailable("unreadable ego-browser result") from exc
-        if not isinstance(answer, dict):
-            raise EgoUnavailable("ego-browser result is not an object")
         return answer
 
-    def _space(self) -> int | None:
+    @staticmethod
+    def _parse(text: str) -> dict[str, Any] | None:
+        try:
+            answer = json.loads(text)
+        except ValueError:
+            return None
+        return answer if isinstance(answer, dict) else None
+
+    def _space(self) -> int | str | None:
         try:
             value = json.loads(self._state.read_text()).get("space_id")
         except (OSError, ValueError, AttributeError):
             return None
-        return value if isinstance(value, int) and not isinstance(value, bool) else None
+        return value if _valid_space(value) else None
 
-    def _save_space(self, space: int) -> None:
+    def _save_space(self, space: int | str) -> None:
         self._state.parent.mkdir(parents=True, exist_ok=True)
         self._state.write_text(json.dumps({"space_id": space}))
 
@@ -262,11 +316,14 @@ class EgoTrip:
     def trip(self, reason: str) -> None:
         if self._client.set(TRIP_KEY, reason[:300], nx=True, ex=TRIP_SECONDS):
             logger.error("ego threads tripped: %s", reason)
-            self._notify(
-                "Threads 로그인 수집 7일 정지",
-                f"{reason}. ego lite 창에서 전용 계정 상태를 확인한 뒤 "
-                "`news-insight collect host --reset-trip`으로 해제하세요.",
-            )
+            try:
+                self._notify(
+                    "Threads 로그인 수집 7일 정지",
+                    f"{reason}. ego lite 창에서 전용 계정 상태를 확인한 뒤 "
+                    "`news-insight collect host --reset-trip`으로 해제하세요.",
+                )
+            except Exception:
+                logger.exception("ego trip alert failed; the trip stays")
 
     def reset(self) -> None:
         self._client.delete(TRIP_KEY)

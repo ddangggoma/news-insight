@@ -1,5 +1,9 @@
 import json
+import logging
+import os
 import shlex
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -7,11 +11,13 @@ import redis
 
 from news_insight.collect.contracts import CollectContext, CollectorError
 from news_insight.collect.ego import (
+    SCRIPT,
     TRIP_KEY,
     TRIP_SECONDS,
     EgoRunner,
     EgoThreadsCollector,
     EgoTrip,
+    EgoUnavailable,
 )
 from tests.collect.test_threads import NOW, SEARCH, block, post
 
@@ -95,6 +101,7 @@ def test_reads_posts_from_the_blocks_the_browser_returns(tmp_path: Path, trip: E
         page_answer("https://www.threads.com/login?next=%2Fsearch"),
         page_answer("https://www.threads.com/accounts/suspended/"),
         page_answer("https://www.threads.com/challenge/"),
+        page_answer("https://www.threads.com/checkpoint/"),
         page_answer(wall=True),
         {"error": "needs_user"},
         {"error": "profile_missing", "matches": 0},
@@ -139,7 +146,7 @@ def test_a_page_without_post_data_backs_off_without_tripping(tmp_path: Path, tri
     ("answer", "exit_code", "sleep", "timeout"),
     [
         (None, 0, 0, 10),  # no result line
-        (page_answer(), 1, 0, 10),  # non-zero exit
+        (page_answer(), 1, 0, 10),  # clean result but non-zero exit: the exit code decides
         (page_answer(), 0, 3, 1),  # timeout
         ({"error": "script_failed", "message": "EGO_PAGE_UNRESPONSIVE"}, 0, 0, 10),
     ],
@@ -161,6 +168,96 @@ def test_a_missing_binary_is_unavailable(tmp_path: Path, trip: EgoTrip) -> None:
         collect(runner(tmp_path, tmp_path / "nowhere" / "ego-browser"), trip)
 
     assert caught.value.code == "unavailable"
+    assert trip.active() is None
+
+
+def test_a_binary_that_cannot_start_is_unavailable_not_a_trip(
+    tmp_path: Path, trip: EgoTrip
+) -> None:
+    binary = tmp_path / "ego-browser"
+    binary.write_text("#!/bin/sh\n")  # not executable: PermissionError
+
+    with pytest.raises(CollectorError) as caught:
+        collect(runner(tmp_path, binary), trip)
+
+    assert caught.value.code == "unavailable" and trip.active() is None
+
+
+def test_a_human_needed_result_trips_even_when_the_exit_code_is_bad(
+    tmp_path: Path, trip: EgoTrip
+) -> None:
+    binary = fake_ego(tmp_path, page_answer("https://www.threads.com/login"), exit_code=1)
+
+    with pytest.raises(CollectorError) as caught:
+        collect(runner(tmp_path, binary), trip)
+
+    assert caught.value.code == "account_blocked" and trip.active() is not None
+
+
+def test_the_script_error_code_is_in_the_message(tmp_path: Path) -> None:
+    answer = {"error": "script_failed", "code": "EGO_PAGE_UNRESPONSIVE", "message": "boom"}
+    reader = runner(tmp_path, fake_ego(tmp_path, answer))
+
+    with pytest.raises(EgoUnavailable, match="EGO_PAGE_UNRESPONSIVE"):
+        reader.visit(SEARCH)
+
+
+def test_a_string_space_id_is_saved_and_sent_back(tmp_path: Path) -> None:
+    reader = runner(tmp_path, fake_ego(tmp_path, page_answer(space_id="sp-9")))  # type: ignore[arg-type]
+
+    reader.visit(SEARCH)
+    reader.visit(SEARCH)
+
+    assert sent(tmp_path)["space_id"] == "sp-9"
+
+
+def test_a_corrupt_state_file_means_a_fresh_space(tmp_path: Path) -> None:
+    state = tmp_path / "state" / "ego-threads.json"
+    state.parent.mkdir()
+    state.write_text("{not json")
+    reader = runner(tmp_path, fake_ego(tmp_path, page_answer()))
+
+    reader.visit(SEARCH)
+
+    assert sent(tmp_path)["space_id"] is None
+    assert json.loads(state.read_text()) == {"space_id": 7}  # rewritten, no crash
+
+
+def test_a_state_file_that_cannot_be_written_keeps_the_visit(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    (tmp_path / "state").write_text("a file where the directory should be")
+    reader = runner(tmp_path, fake_ego(tmp_path, page_answer()))
+
+    with caplog.at_level(logging.WARNING):
+        page = reader.visit(SEARCH)
+
+    assert page.blocks and "not saved" in caplog.text
+
+
+def test_a_failing_alert_does_not_undo_the_trip(redis_client: redis.Redis) -> None:
+    def boom(title: str, message: str) -> None:
+        raise RuntimeError("ntfy down")
+
+    broken = EgoTrip(redis_client, boom)
+
+    broken.trip("checkpoint")
+
+    assert broken.active() == "checkpoint"
+
+
+def test_finish_does_not_start_the_browser_while_tripped(tmp_path: Path, trip: EgoTrip) -> None:
+    trip.trip("checkpoint")
+    reader = EgoRunner(
+        binary=fake_ego(tmp_path, {"finished": True}),
+        profile="news-insight-threads",
+        state_path=tmp_path / "state.json",
+        trip=trip,
+    )
+
+    reader.finish()
+
+    assert not (tmp_path / "stdin.js").exists()
 
 
 def test_urls_reach_the_script_only_as_json(tmp_path: Path, trip: EgoTrip) -> None:
@@ -191,3 +288,163 @@ def test_trip_alerts_once_and_reset_clears_it(trip: EgoTrip, alerts: list) -> No
     assert trip.active() == "first" and len(alerts) == 1
     trip.reset()
     assert trip.active() is None
+
+
+# --- the script itself, run in real node against a fake ego (skipped without node) -----------
+
+NODE = shutil.which("node") or str(Path.home() / ".nvm/versions/node/v22.16.0/bin/node")
+needs_node = pytest.mark.skipif(not os.path.exists(NODE), reason="node not installed")
+
+HARNESS = """
+const calls = [];
+const state = JSON.parse(process.env.NI_FAKE);
+const page = {
+  async goto(url) { calls.push(["goto", url]); },
+  async waitForFunction() {},
+  async evaluate(fn, arg) {
+    globalThis.location = { href: state.url };
+    globalThis.document = {
+      title: "t",
+      body: { innerText: state.text },
+      querySelectorAll: () => [],
+    };
+    return fn(arg);
+  },
+};
+const task = (id) => ({
+  spaceId: id,
+  pages: async () => [page],
+  newPage: async () => page,
+  finish: async () => { calls.push(["finish", id]); },
+});
+globalThis.ego = {
+  listProfiles: async () => ({ profiles: state.profiles }),
+  createTaskSpace: async (name, profileId) => {
+    calls.push(["create", name, profileId]);
+    return { id: 99 };
+  },
+};
+globalThis.listTaskSpaces = async () => state.spaces;
+globalThis.taskSpace = async (id) => { calls.push(["open", id]); return task(id); };
+"""
+
+EPILOGUE = 'console.log("NI_CALLS " + JSON.stringify(calls));\n'
+PROFILE = {"id": "p1", "name": "news-insight-threads"}
+OURS = {"id": 7, "name": "news-insight threads", "ownership": "agent", "profileId": "p1"}
+
+
+def run_script(
+    action: str = "visit",
+    *,
+    spaces: list | None = None,
+    profiles: list | None = None,
+    space_id: int | str | None = 7,
+    text: str = "hello",
+) -> tuple[dict, list]:
+    payload = {
+        "action": action,
+        "url": SEARCH,
+        "profile": "news-insight-threads",
+        "space_name": "news-insight threads",
+        "space_id": space_id,
+        "containers": ["searchResults"],
+        "markers": ["confirm it's you"],
+        "max_blocks": 20,
+        "max_chars": 1000,
+    }
+    fake = {
+        "profiles": [PROFILE] if profiles is None else profiles,
+        "spaces": [OURS] if spaces is None else spaces,
+        "url": SEARCH,
+        "text": text,
+    }
+    code = HARNESS + SCRIPT.replace("__INPUT__", json.dumps(payload)) + EPILOGUE
+    out = subprocess.run(
+        [NODE, "--input-type=module", "-"],
+        input=code,
+        capture_output=True,
+        text=True,
+        env={**os.environ, "NI_FAKE": json.dumps(fake)},
+        timeout=30,
+        check=True,
+    )
+    lines = out.stdout.splitlines()
+    result = next(json.loads(x[10:]) for x in lines if x.startswith("NI_RESULT "))
+    calls = next(json.loads(x[9:]) for x in lines if x.startswith("NI_CALLS "))
+    return result, calls
+
+
+@needs_node
+def test_script_reuses_a_saved_space_that_is_ours() -> None:
+    result, calls = run_script()
+
+    assert result["space_id"] == 7 and not any(c[0] == "create" for c in calls)
+
+
+@needs_node
+def test_script_matches_numeric_and_string_ids_alike() -> None:
+    result, calls = run_script(space_id="7")
+
+    assert result["space_id"] == "7" or result["space_id"] == 7
+    assert not any(c[0] == "create" for c in calls)
+
+
+@needs_node
+@pytest.mark.parametrize("profiles", [[], [PROFILE, dict(PROFILE, id="p2")]])
+def test_script_checks_the_profile_even_with_a_saved_space(profiles: list) -> None:
+    result, calls = run_script(profiles=profiles)
+
+    assert result["error"] == "profile_missing"
+    assert not any(c[0] in ("open", "create", "goto") for c in calls)
+
+
+@needs_node
+@pytest.mark.parametrize("owner", ["user", "agentDelegatedToUser"])
+def test_script_reports_a_human_owned_saved_space(owner: str) -> None:
+    result, calls = run_script(spaces=[dict(OURS, ownership=owner)])
+
+    assert result == {"error": "needs_user"}
+    assert not any(c[0] in ("open", "create", "goto") for c in calls)
+
+
+@needs_node
+@pytest.mark.parametrize(
+    "entry",
+    [
+        dict(OURS, name="someone else's"),
+        dict(OURS, profileId="p2"),
+        dict(OURS, profileId=None, profile_id="p2"),
+        dict(OURS, profileId=None, profile={"id": "p2"}),
+    ],
+)
+def test_script_makes_a_fresh_space_instead_of_touching_a_foreign_one(entry: dict) -> None:
+    result, calls = run_script(spaces=[entry])
+
+    assert ["create", "news-insight threads", "p1"] in calls
+    assert not any(c == ["open", 7] for c in calls)
+    assert result["space_id"] == 99
+
+
+@needs_node
+def test_script_makes_a_fresh_space_when_the_saved_one_is_gone() -> None:
+    result, calls = run_script(spaces=[], space_id=None)
+
+    assert result["space_id"] == 99
+
+
+@needs_node
+@pytest.mark.parametrize("entry", [dict(OURS, name="other"), dict(OURS, profileId="p2")])
+def test_script_finish_closes_only_our_own_space(entry: dict) -> None:
+    result, calls = run_script("finish", spaces=[entry])
+    assert result == {"finished": False} and not any(c[0] == "finish" for c in calls)
+
+    result, calls = run_script("finish")
+    assert result == {"finished": True} and ["finish", 7] in calls
+
+
+@needs_node
+def test_script_sees_a_wall_written_with_a_typographic_apostrophe() -> None:
+    result, _ = run_script(text="Please confirm it\u2019s you to go on")
+
+    assert result["wall"] is True
+    assert run_script(text="all good")[0]["wall"] is False
