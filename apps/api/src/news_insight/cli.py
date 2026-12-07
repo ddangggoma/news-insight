@@ -814,6 +814,9 @@ def cards_run(
 ) -> None:
     """Generate Korean cards for pending items (host-side; launchd runs it every 10 minutes)."""
     settings = get_settings()
+    if qwen_only and not settings.local_models:
+        typer.echo("--qwen-only needs the local Qwen, and local models are off (LOCAL_MODELS)")
+        raise typer.Exit(1)
     with CARDS_LOCK.open("w") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -834,7 +837,7 @@ def cards_run(
                 executable=settings.claude_cli, timeout_seconds=settings.card_timeout_seconds
             )
             partner, alongside = ClaudeEngine(cli=cli, model=settings.card_claude_model), True
-        elif settings.card_qwen_fallback:
+        elif settings.card_qwen_fallback and settings.local_models:
             partner, alongside = local, settings.card_qwen_alongside
         policy = CardPolicy(
             agy_batch=settings.card_agy_batch,
@@ -941,6 +944,9 @@ def cards_triage(
     from news_insight.taxonomy.embeddings import embedder
 
     settings = get_settings()
+    if not settings.local_models:
+        typer.echo("triage skipped: local models are off (cards go newest first)")
+        return
     now = datetime.now(UTC)
     with session_scope() as session:
         embedded = embed_titles(
@@ -988,6 +994,9 @@ def cards_embed(
     from news_insight.taxonomy.embeddings import embedder
 
     settings = get_settings()
+    if not settings.local_models:
+        typer.echo("card embeddings skipped: local models are off")
+        return
     with session_scope() as session:
         done = embed_cards(
             session,
@@ -1017,6 +1026,9 @@ def cards_deals(
         typer.echo("deals: daytime, skipped (Qwen runs at night only)")
         return
     settings = get_settings()
+    if not settings.local_models:
+        typer.echo("deals: skipped, local models are off")
+        return
     chat = lm_studio_chat(settings.lm_studio_url, settings.lm_studio_model)
     with session_scope() as session:
         savepoint = session.begin_nested()
@@ -1176,6 +1188,9 @@ def stories_semantic(
     from news_insight.stories.semantic import embed_pending, lm_studio_embed, run
 
     settings = get_settings()
+    if not settings.local_models:
+        typer.echo("stories semantic skipped: local models are off (bge-m3 runs in LM Studio)")
+        return
     judge_engine = _judge_engine()
     model = settings.lm_studio_embedding_model
     embed = lm_studio_embed(settings.lm_studio_url, model)
@@ -1638,7 +1653,9 @@ def ops_host_snapshot() -> None:
 
     settings = get_settings()
     snapshot = collect(
-        lm_url=settings.lm_studio_url, lm_model=settings.lm_studio_model, now=datetime.now(UTC)
+        lm_url=settings.lm_studio_url if settings.local_models else None,
+        lm_model=settings.lm_studio_model,
+        now=datetime.now(UTC),
     )
     save(get_redis(), snapshot)
     qwen = snapshot.get("qwen") or {}
@@ -1651,7 +1668,7 @@ def ops_host_snapshot() -> None:
     typer.echo(
         f"swap {snapshot.get('swap_used_mb')}/{snapshot.get('swap_total_mb')} MB, "
         f"free {snapshot.get('memory_free_pct')}%, {disk}, "
-        f"qwen {qwen.get('state')} ctx={qwen.get('context')}"
+        + (f", qwen {qwen.get('state')} ctx={qwen.get('context')}" if qwen else "")
     )
 
 

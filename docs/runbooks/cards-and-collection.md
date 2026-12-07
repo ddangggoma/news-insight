@@ -21,6 +21,8 @@ V3 이상 소스를 주기적으로 수집(Canary) ─────────�
 item_cards (한국어 제목·요약 1~3문장·키워드) → 콘솔 "카드 뉴스"
 ```
 
+**로컬 모델(LM Studio) 사용 중단 (2026-12-07):** 카드 우선순위(triage), 카드 임베딩, 질문하기, 의미 기반 스토리 병합, 야간 딜 추출, Qwen 카드 레인은 모두 LM Studio를 부르지 않고 건너뜁니다. 설정 `LOCAL_MODELS`(기본 `false`)가 API와 `scripts/dev.sh cards`를 함께 제어합니다. 다시 쓰려면 `.env`에 `LOCAL_MODELS=true`를 넣고 재배포한 뒤, `~/.local/share/news-insight/disabled/`에 옮겨 둔 `com.newsinsight.qwen-context.plist`를 `~/Library/LaunchAgents/`로 되돌려 `launchctl bootstrap gui/$(id -u)`로 등록합니다.
+
 ## 2. 처음 한 번 할 일
 
 ### 2-1. 카탈로그를 운영 DB에 등록

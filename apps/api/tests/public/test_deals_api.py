@@ -352,7 +352,7 @@ def test_deals_command_fails_when_no_batch_succeeds(
         raise ConnectionError("[Errno 61] Connection refused")
 
     monkeypatch.setattr(cli, "session_scope", scope)
-    monkeypatch.setattr(cli, "get_settings", lambda: Settings(_env_file=None))
+    monkeypatch.setattr(cli, "get_settings", lambda: Settings(_env_file=None, local_models=True))
     monkeypatch.setattr(extract, "lm_studio_chat", lambda url, model: down)
     result = CliRunner().invoke(cli.app, ["cards", "deals"])
     assert result.exit_code == 1
@@ -376,7 +376,7 @@ def test_a_dry_run_shows_deals_and_writes_nothing(
             yield db_session
 
     monkeypatch.setattr(cli, "session_scope", scope)
-    monkeypatch.setattr(cli, "get_settings", lambda: Settings(_env_file=None))
+    monkeypatch.setattr(cli, "get_settings", lambda: Settings(_env_file=None, local_models=True))
     monkeypatch.setattr(extract, "lm_studio_chat", lambda url, model: fake_chat([]))
     result = CliRunner().invoke(cli.app, ["cards", "deals", "--dry-run"])
     assert result.exit_code == 0, result.output

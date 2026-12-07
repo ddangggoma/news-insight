@@ -15,6 +15,11 @@ class Settings(BaseSettings):
     timezone: str = "Asia/Seoul"
     openalex_mailto: str = ""  # contact address for the OpenAlex polite pool (in .env only)
     openalex_api_key: str = ""  # free key: 10x the daily budget, sent as a header (in .env only)
+    # LM Studio (local Qwen chat, bge-m3 embeddings) is not used since 2026-12-07 (user
+    # decision): card triage, card embeddings, the ask page, story merging by meaning, deal
+    # extraction and the Qwen card lanes all skip without calling it.
+    # LOCAL_MODELS=true restores them.
+    local_models: bool = False
     lm_studio_url: str = "http://host.docker.internal:1234"
     lm_studio_model: str = "qwen/qwen3.8-27b"
     lm_studio_embedding_model: str = "text-embedding-bge-m3"  # multilingual story merging (C1)

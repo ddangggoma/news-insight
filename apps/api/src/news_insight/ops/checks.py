@@ -468,6 +468,13 @@ def check_card_output(session: Session) -> list[Finding]:
     ]
 
 
+def _local_models() -> bool:
+    """Deals come from the local Qwen: with local models off (2026-12-07) none are expected."""
+    from news_insight.config import get_settings
+
+    return get_settings().local_models
+
+
 def run_checks(
     session: Session,
     *,
@@ -488,7 +495,7 @@ def run_checks(
         *check_collection(session, now=now),
         *check_queue(queue_length),
         *check_cards(session, now=now),
-        *check_deals(session, now=now),
+        *(check_deals(session, now=now) if _local_models() else []),
         *check_slow_requests(slow_requests),
         *check_accounts(session),
     ]
