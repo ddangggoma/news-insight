@@ -316,9 +316,8 @@ def check_deals(session: Session, *, now: datetime) -> list[Finding]:
             "deals_stalled",
             Severity.WARNING,
             f"야간 딜 추출이 {(now - last).days}일째 멈췄습니다",
-            f"마지막 스캔 {last.astimezone(KST):%m-%d %H:%M}. LM Studio(`curl -s "
-            "localhost:1234/v1/models`)와 Qwen 로드, ops/logs/cards.log의 `deals:` 줄을 "
-            "확인하세요.",
+            f"마지막 스캔 {last.astimezone(KST):%m-%d %H:%M}. ops/logs/cards.log의 `deals:` 줄과 "
+            "Antigravity 로그인·한도(`agy -p /usage`)를 확인하세요.",
         )
     ]
 

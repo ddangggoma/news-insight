@@ -25,7 +25,8 @@ KST = ZoneInfo("Asia/Seoul")
 
 KINDS = ("investment", "acquisition", "partnership", "ipo", "joint_venture", "licensing")
 SCAN_DAYS = 60
-BATCH = 6
+BATCH = 6  # local Qwen
+AGY_BATCH = 36  # Antigravity: each call carries ~23k tokens of its own, so fewer, larger calls
 # a card is worth reading when its text names a deal; most cards never do
 HINT = (
     "투자|인수|합병|제휴|파트너십|협력|협약|펀딩|시리즈|유치|상장|IPO|합작|MOU|라이선스|"
@@ -198,12 +199,14 @@ def _usd(amount: float | None, currency: str | None) -> float | None:
     return round(amount * rate, 0) if amount and rate else None
 
 
-def scan(session: Session, chat: Chat, *, model: str, now: datetime, limit: int) -> ScanStats:
+def scan(
+    session: Session, chat: Chat, *, model: str, now: datetime, limit: int, batch_size: int = BATCH
+) -> ScanStats:
     stats = ScanStats()
     rows = candidates(session, now=now, limit=limit)
     aliases = alias_map(session)
-    for start in range(0, len(rows), BATCH):
-        batch = rows[start : start + BATCH]
+    for start in range(0, len(rows), batch_size):
+        batch = rows[start : start + batch_size]
         payload = json.dumps(
             [
                 {"id": i, "title": t, "summary": s[:4], "reported": f"{d.astimezone(KST):%Y-%m-%d}"}
@@ -315,6 +318,19 @@ def repair(session: Session) -> RepairStats:
             deal.amount, deal.amount_usd = amount, usd
     session.flush()
     return stats
+
+
+def agy_chat(engine: Any) -> Chat:
+    """Deals through Antigravity (2026-12-07, user decision: Antigravity instead of the local
+    Qwen). `engine` is a cards AgyEngine; one tool-less structured call per batch."""
+
+    def chat(system: str, user: str, json_schema: dict[str, Any]) -> dict[str, Any]:
+        raw = engine.ask(f"{system}\n\n입력:\n{user}", json_schema).raw
+        if not isinstance(raw, dict):
+            raise ValueError("agy returned no deals object")
+        return raw
+
+    return chat
 
 
 def lm_studio_chat(base_url: str, model: str, *, timeout: float = 300) -> Chat:

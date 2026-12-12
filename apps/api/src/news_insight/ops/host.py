@@ -36,7 +36,7 @@ def _run(runner: Runner, args: list[str]) -> str:
 
 def collect(
     *,
-    lm_url: str,
+    lm_url: str | None,
     lm_model: str,
     now: datetime,
     runner: Runner = subprocess.run,
@@ -55,6 +55,8 @@ def collect(
         snapshot["disk_total_bytes"], snapshot["disk_free_bytes"] = usage.total, usage.free
     except OSError:
         pass
+    if lm_url is None:  # local models are off: no Qwen state to report
+        return snapshot
     get = http or (lambda url: httpx.get(url, timeout=5).json())
     try:
         # every instance of the model: a reload while another was loading gets an identifier

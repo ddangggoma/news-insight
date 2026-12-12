@@ -119,28 +119,38 @@ qwen_night()    {
   else "$LMS" load "$model" --context-length 16384 --parallel 4 -y >/dev/null || true
   fi
 }
+# LM Studio (local Qwen, bge-m3) is off since 2026-12-07 (user decision): its steps run only
+# with LOCAL_MODELS=true in .env, the same switch the API reads.
+local_models()  { grep -qiE '^LOCAL_MODELS=(true|1|yes)$' "$ROOT/.env" 2>/dev/null; }
 # Host-side: agy is logged in here, and LM Studio is reached on localhost (not host.docker.internal).
 cards()         {
   rotate cards
   env_check
-  lmstudio || true
+  if local_models; then lmstudio || true; fi
   # macOS memory, swap and the Qwen state for the console (the containers cannot see them)
   (cd "$API" && LM_STUDIO_URL=http://127.0.0.1:1234 uv run --env-file "$ROOT/.env" news-insight ops host-snapshot) \
     || echo "host snapshot skipped" >&2
   # plan 16 #3: title embeddings and carding priority before the engines pick what to card
-  (cd "$API" && LM_STUDIO_URL=http://127.0.0.1:1234 uv run --env-file "$ROOT/.env" news-insight cards triage) \
-    || echo "triage skipped (LM Studio unavailable): cards go newest first" >&2
+  if local_models; then
+    (cd "$API" && LM_STUDIO_URL=http://127.0.0.1:1234 uv run --env-file "$ROOT/.env" news-insight cards triage) \
+      || echo "triage skipped (LM Studio unavailable): cards go newest first" >&2
+  fi
   (cd "$API" && LM_STUDIO_URL=http://127.0.0.1:1234 uv run --env-file "$ROOT/.env" news-insight cards run)
   # 2026-11-19: one Korean summary per community buzz cluster (no card per post any more)
   (cd "$API" && uv run --env-file "$ROOT/.env" news-insight buzz summarize) \
     || echo "buzz summaries skipped" >&2
+  # plan 16 #8: deals from the cards, at night only (capped per run); Antigravity Gemini since
+  # 2026-12-07, the local Qwen only with LOCAL_MODELS=true
+  if local_models; then qwen_night; fi
+  (cd "$API" && LM_STUDIO_URL=http://127.0.0.1:1234 uv run --env-file "$ROOT/.env" news-insight cards deals --night) \
+    || echo "deal extraction skipped (engine unavailable)" >&2
+  if ! local_models; then
+    echo "local models off: triage, card embeddings and story merging by meaning skipped"
+    return 0
+  fi
   # plan 16 #1: embed new cards (and backfill older ones) for the ask page
   (cd "$API" && LM_STUDIO_URL=http://127.0.0.1:1234 uv run --env-file "$ROOT/.env" news-insight cards embed) \
     || echo "card embeddings skipped (LM Studio unavailable)" >&2
-  # plan 16 #8: deals from the cards, at night only (capped per run)
-  qwen_night
-  (cd "$API" && LM_STUDIO_URL=http://127.0.0.1:1234 uv run --env-file "$ROOT/.env" news-insight cards deals --night) \
-    || echo "deal extraction skipped (LM Studio unavailable)" >&2
   # CLU-1: merge stories told in other words or languages (bge-m3 + judge); never fails the card run
   (cd "$API" && LM_STUDIO_URL=http://127.0.0.1:1234 uv run --env-file "$ROOT/.env" news-insight stories semantic) \
     || echo "stories semantic skipped (LM Studio or Antigravity unavailable)" >&2
