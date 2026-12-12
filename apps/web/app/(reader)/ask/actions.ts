@@ -18,6 +18,9 @@ export async function askQuestion(input: { question: string; days: number; node:
   } catch (error) {
     if (!(error instanceof ApiError)) throw error;
     if (error.status === 429) return { ok: false, error: "다른 질문에 답하는 중입니다. 잠시 후 다시 시도하세요." };
+    // 2026-12-07: local models (LM Studio) are off by default, and the ask page runs on them
+    if (error.status === 503 && error.message.includes("local models are off"))
+      return { ok: false, error: "질문하기는 로컬 모델(LM Studio)로 답하는 기능이라 지금은 꺼져 있습니다." };
     if (error.status === 503) return { ok: false, error: "로컬 모델(LM Studio)에 연결할 수 없습니다. 잠시 후 다시 시도하세요." };
     return { ok: false, error: "답을 만들지 못했습니다." };
   }

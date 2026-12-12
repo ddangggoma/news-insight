@@ -530,6 +530,8 @@ def ask_engines() -> tuple[ask_service.Embed, ask_service.Chat, str]:
     from news_insight.taxonomy.embeddings import embedder
 
     settings = get_settings()
+    if not settings.local_models:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "local models are off")
     chat = ask_service.lm_studio_chat(settings.lm_studio_url, settings.lm_studio_model)
     return embedder(), chat, settings.lm_studio_model
 

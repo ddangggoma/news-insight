@@ -29,6 +29,12 @@ def embedder() -> Embed:
     from news_insight.stories.semantic import lm_studio_embed
 
     settings = get_settings()
+    if not settings.local_models:
+
+        def off(texts: list[str]) -> list[list[float]]:
+            raise EmbeddingUnavailable("local models are off (LOCAL_MODELS=false)")
+
+        return off
     inner = lm_studio_embed(settings.lm_studio_url, settings.lm_studio_embedding_model, timeout=60)
 
     def embed(texts: list[str]) -> list[list[float]]:

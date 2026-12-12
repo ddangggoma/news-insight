@@ -54,7 +54,7 @@ def wire(db_session: Session, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -
 
     monkeypatch.setattr(cli, "session_scope", scope)
     monkeypatch.setattr(cli, "_card_engines", lambda qwen_only: (None, Qwen()))
-    settings = Settings(_env_file=None, card_agy_batch=1, card_agy_parallel=1)
+    settings = Settings(_env_file=None, card_agy_batch=1, card_agy_parallel=1, local_models=True)
     monkeypatch.setattr(cli, "get_settings", lambda: settings)
     source = build_source()
     db_session.add(source)
