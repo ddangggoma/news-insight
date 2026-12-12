@@ -13,6 +13,7 @@
 | 03:00 | 암호화 백업 | 호스트 launchd(`com.newsinsight.backup`, 설치 시) |
 | 03:15 | 만료 본문 삭제 + 지표 스냅샷 솎기(30일 지나면 항목·일당 1개, 180일 지나면 항목·주당 1개, 항목의 첫 스냅샷은 유지 — DATA-1) | Celery |
 | 03:30 | V5/V6 소스 품질 판정 | Celery |
+| 04:30 | Docker 정리: 안 쓰는 태그 없는 이미지, 7일 넘게 안 쓴 빌드 캐시, 8GB를 넘는 빌드 캐시(볼륨·태그 이미지는 지우지 않음) | 호스트 launchd(`com.newsinsight.docker-prune`, `scripts/install-docker-prune-schedule.sh`, 로그 `ops/logs/docker-prune.log`) |
 | 04:40 | 후보 동결 + 레이더 신호 저장(`radar_signals`, 이번 주·지난주 카드) | Celery |
 | 05:00 | 다이제스트 → 페르소나·전략 → 게이트 → 발행 | 호스트 launchd(`com.newsinsight.digest`) |
 | 06:00·07:00 | 재시도: 그날 발행본이 없을 때만. Claude 실패(한도·로그인)로 차단된 버전은 같은 입력으로 다시 생성 | 같은 launchd 작업 |

@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.newsinsight.docker-prune</string>
+  <!-- Daily 04:30, between the 03:00 backup and the 05:00 digest. Removes untagged images no container uses,
+       build cache unused for 7 days, and build cache above 8 GB: never volumes, never tagged images (rollback.sh needs those). -->
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>-c</string>
+    <string>echo "== $(date '+%F %T')"; docker info >/dev/null 2>&amp;1 || { echo "docker not running, skipped"; exit 0; }; docker image prune -f | tail -1; docker builder prune -f --filter until=168h | tail -1; docker builder prune -f --max-used-space 8GB | tail -1; docker system df</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+  </dict>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key>
+    <integer>4</integer>
+    <key>Minute</key>
+    <integer>30</integer>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>__REPO__/ops/logs/docker-prune.log</string>
+  <key>StandardErrorPath</key>
+  <string>__REPO__/ops/logs/docker-prune.log</string>
+</dict>
+</plist>
