@@ -8,8 +8,9 @@ from datetime import datetime, timedelta
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from news_insight.collect.registry import HOST_METHODS
 from news_insight.net.safe_fetch import SafeFetcher
-from news_insight.scheduling.providers import ProviderGate, provider, provider_host
+from news_insight.scheduling.providers import ProviderGate, provider, source_provider
 from news_insight.sources.enums import (
     STAGE_ORDER,
     SourceStatus,
@@ -34,8 +35,9 @@ class AutoValidateStats:
     failed: dict[str, int] = field(default_factory=dict)
 
 
-def due_candidates(session: Session, *, now: datetime, limit: int) -> list[int]:
-    """Candidates below V3 whose last failure (if any) is older than RETRY_AFTER."""
+def due_candidates(session: Session, *, now: datetime, limit: int, host: bool = False) -> list[int]:
+    """Candidates below V3 whose last failure (if any) is older than RETRY_AFTER. The containers
+    never see host-browser sources; the host (collect/host.py) asks for them with host=True."""
     last_failure = (
         select(
             SourceValidationEvent.source_id,
@@ -45,6 +47,7 @@ def due_candidates(session: Session, *, now: datetime, limit: int) -> list[int]:
         .group_by(SourceValidationEvent.source_id)
         .subquery()
     )
+    on_host = Source.access_method.in_(list(HOST_METHODS))
     statement = (
         select(Source.id)
         .outerjoin(last_failure, last_failure.c.source_id == Source.id)
@@ -52,6 +55,7 @@ def due_candidates(session: Session, *, now: datetime, limit: int) -> list[int]:
             Source.status == SourceStatus.CANDIDATE,
             Source.validation_stage.in_(BELOW_V3),
             (last_failure.c.failed_at.is_(None)) | (last_failure.c.failed_at < now - RETRY_AFTER),
+            on_host if host else ~on_host,
         )
         .order_by(last_failure.c.failed_at.asc().nulls_first(), Source.id)
         .limit(limit)
@@ -81,7 +85,11 @@ def auto_validate(
                 source = session.get(Source, source_id)
                 if source is None:
                     continue
-                host = provider_host(source.endpoint_url) if gate is not None else None
+                host = (
+                    source_provider(source.access_method, source.endpoint_url)
+                    if gate is not None
+                    else None
+                )
                 if host is not None and gate is not None:
                     if (
                         gate.backoff_seconds(host)

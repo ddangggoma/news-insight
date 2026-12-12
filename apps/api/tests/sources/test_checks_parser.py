@@ -1,10 +1,11 @@
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
 import pytest
 
+from news_insight.collect.contracts import CollectContext, CollectResult, RawItem
 from news_insight.net.safe_fetch import SafeFetcher
 from news_insight.sources.checks import check_parser
 from news_insight.sources.enums import AccessMethod
@@ -116,3 +117,36 @@ def test_github_observations_still_require_three_unique_identities() -> None:
         b'<article class="Box-row"><h2><a href="https://github.com/o/r">repo</a></h2></article>' * 3
     )
     assert not check_parser(source, serving(page, content_type="text/html"), now=NOW).passed
+
+
+EGO_NOW = datetime(2026, 12, 7, 12, tzinfo=UTC)
+
+
+class ThreePosts:
+    def collect(self, context: CollectContext) -> CollectResult:
+        items = [
+            RawItem(
+                stable_id=f"Df{n}",
+                url=f"https://www.threads.com/@a/post/Df{n}",
+                title=f"Post {n}",
+                published_at=EGO_NOW - timedelta(hours=n),
+            )
+            for n in range(1, 4)
+        ]
+        return CollectResult(items, 200, 10)
+
+
+def test_the_parser_check_uses_the_collector_it_is_given() -> None:
+    source = build_source(
+        access_method=AccessMethod.HOST_BROWSER,
+        endpoint_url="https://www.threads.com/search?q=AI%20chip&serp_type=default",
+        official_domain="threads.com",
+        config={"mode": "threads", "probe_max_age_days": 14},
+    )
+
+    with SafeFetcher() as fetcher:
+        result = check_parser(
+            source, fetcher, now=EGO_NOW, collector_factory=lambda method, _f: ThreePosts()
+        )
+
+    assert result.passed

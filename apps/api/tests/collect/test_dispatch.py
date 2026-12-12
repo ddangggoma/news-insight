@@ -7,7 +7,8 @@ from sqlalchemy.orm import Session
 
 from news_insight.collect.dispatch import DISPATCH_LEASE, bootstrap_runtimes, claim_due_sources
 from news_insight.collect.models import SourceRuntime
-from news_insight.sources.enums import SourceStatus, ValidationStage
+from news_insight.collect.registry import HOST_METHODS
+from news_insight.sources.enums import AccessMethod, SourceStatus, ValidationStage
 from news_insight.sources.models import Source
 from tests.factories import build_source
 
@@ -82,3 +83,22 @@ def test_claims_respect_the_limit_in_due_order(db_session: Session) -> None:
         schedule(db_session, source, due=NOW - timedelta(minutes=10 - offset))
 
     assert claim_due_sources(db_session, NOW, limit=2) == [sources[0].id, sources[1].id]
+
+
+THREADS = "https://www.threads.com/search?q=AI%20chip&serp_type=default"
+
+
+def test_host_browser_sources_are_claimed_only_by_the_host(db_session: Session) -> None:
+    crawler = add(db_session, "crawler")
+    host = add(
+        db_session,
+        "host",
+        access_method=AccessMethod.HOST_BROWSER,
+        endpoint_url=THREADS,
+        official_domain="threads.com",
+        config={"mode": "threads"},
+    )
+
+    assert bootstrap_runtimes(db_session, NOW) == 1
+    assert claim_due_sources(db_session, NOW) == [crawler.id]
+    assert claim_due_sources(db_session, NOW, methods=HOST_METHODS) == [host.id]

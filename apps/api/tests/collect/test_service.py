@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from news_insight.collect.contracts import CollectContext, CollectorError, CollectResult, RawItem
 from news_insight.collect.models import DeadLetter, FetchOutcome, FetchRun, SourceRuntime
+from news_insight.collect.registry import HOST_METHODS
 from news_insight.collect.service import collect_source
 from news_insight.content.models import Item, ItemRevision
 from news_insight.net.safe_fetch import SafeFetcher
@@ -504,3 +505,84 @@ def test_a_success_closes_open_letters_so_a_later_failure_starts_afresh(
         (None, None),
     ]
     assert source.status is SourceStatus.CANDIDATE
+
+
+THREADS = "https://www.threads.com/search?q=AI%20chip&serp_type=default"
+
+
+def threads_raw(n: int) -> RawItem:
+    return RawItem(
+        stable_id=f"Df{n}",
+        url=f"https://www.threads.com/@someone/post/Df{n}",
+        title=f"Post {n}",
+        published_at=NOW - timedelta(hours=1),
+    )
+
+
+def host_source(session: Session) -> Source:
+    return collectable(
+        session,
+        access_method=AccessMethod.HOST_BROWSER,
+        endpoint_url=THREADS,
+        official_domain="threads.com",
+        config={"mode": "threads"},
+    )
+
+
+def test_host_browser_sources_are_not_collectable_in_the_containers(
+    db_session: Session, fetcher: SafeFetcher
+) -> None:
+    source = host_source(db_session)
+
+    run = collect(db_session, source, StubCollector(ok(threads_raw(1))), fetcher)
+
+    assert run.error_code == "not_collectable"
+
+
+def test_the_host_collects_host_browser_sources(db_session: Session, fetcher: SafeFetcher) -> None:
+    source = host_source(db_session)
+
+    run = collect_source(
+        db_session,
+        source,
+        fetcher=fetcher,
+        limiter=Budget(),
+        now=NOW,
+        collector_factory=lambda method, _fetcher: StubCollector(ok(threads_raw(1))),
+        allow_methods=HOST_METHODS,
+    )
+
+    assert run.outcome is FetchOutcome.SUCCESS and run.items_new == 1
+
+
+class RecordingGate(FakeGate):
+    def __init__(self) -> None:
+        super().__init__()
+        self.acquired: list[str] = []
+
+    def try_acquire(self, host: str) -> bool:
+        self.acquired.append(host)
+        return True
+
+
+def test_host_browser_sources_draw_from_the_ego_budget(
+    db_session: Session, fetcher: SafeFetcher
+) -> None:
+    from news_insight.scheduling.providers import EGO_THREADS
+
+    source = host_source(db_session)
+    gate = RecordingGate()
+
+    collect_source(
+        db_session,
+        source,
+        fetcher=fetcher,
+        limiter=Budget(),
+        now=NOW,
+        collector_factory=lambda method, _fetcher: StubCollector(ok(threads_raw(1))),
+        gate=gate,  # type: ignore[arg-type]
+        allow_methods=HOST_METHODS,
+    )
+
+    assert gate.acquired == [EGO_THREADS]
+    assert runtime_of(db_session, source).interval_seconds >= 6 * 3600

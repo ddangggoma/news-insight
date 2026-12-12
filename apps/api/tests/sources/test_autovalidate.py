@@ -8,7 +8,12 @@ from sqlalchemy.orm import Session
 
 from news_insight.net.safe_fetch import SafeFetcher
 from news_insight.sources.autovalidate import SessionScope, auto_validate, due_candidates
-from news_insight.sources.enums import SourceStatus, ValidationOutcome, ValidationStage
+from news_insight.sources.enums import (
+    AccessMethod,
+    SourceStatus,
+    ValidationOutcome,
+    ValidationStage,
+)
 from news_insight.sources.models import SourceValidationEvent
 from tests.factories import build_source
 from tests.helpers import mock_fetcher
@@ -83,3 +88,18 @@ def test_auto_validate_climbs_to_v3_and_isolates_failures(db_session: Session) -
     assert stats.failed == {"V2": 1}
     assert good.validation_stage is ValidationStage.V3
     assert broken.validation_stage is ValidationStage.V1
+
+
+def test_host_browser_candidates_are_left_to_the_host(db_session: Session) -> None:
+    feed = build_source(key="feed")
+    host = build_source(
+        key="host",
+        access_method=AccessMethod.HOST_BROWSER,
+        endpoint_url="https://www.threads.com/search?q=AI%20chip&serp_type=default",
+        official_domain="threads.com",
+    )
+    db_session.add_all([feed, host])
+    db_session.flush()
+
+    assert due_candidates(db_session, now=NOW, limit=10) == [feed.id]
+    assert due_candidates(db_session, now=NOW, limit=10, host=True) == [host.id]

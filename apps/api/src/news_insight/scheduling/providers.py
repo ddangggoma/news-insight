@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 import redis
 
 from news_insight.scheduling.redis_guards import TOKEN_BUCKET
+from news_insight.sources.enums import AccessMethod
 
 
 @dataclass(frozen=True)
@@ -51,12 +52,19 @@ OPENALEX_WITH_KEY = Provider(
 )
 
 
-# OpenAlex single-work lookups (research.enrich, plan 19): a singleton costs no credits, so they
-# draw from a bucket of their own (2000 an hour) and never from the search budget above; a 429
-# still pauses the whole host ("api.openalex.org"). Not a hostname, so no source maps to it.
+# Buckets that are not hostnames, so no source maps to them by URL:
+# - OpenAlex single-work lookups (research.enrich, plan 19): a singleton costs no credits, so
+#   they draw from a bucket of their own (2000 an hour) and never from the search budget above;
+#   a 429 still pauses the whole host ("api.openalex.org").
+# - Threads read through a logged-in browser on the host (collect/ego.py, 2026-12-07 pilot):
+#   never shared with the logged-out crawl ("www.threads.com"); each keyword every 6 hours.
 OPENALEX_WORKS = "api.openalex.org/works"
+EGO_THREADS = "ego:threads"
 BUCKETS: dict[str, Provider] = {
     OPENALEX_WORKS: Provider(per_day=2000 * 24, burst=2000, validate_per_batch=0),
+    EGO_THREADS: Provider(
+        per_day=100, burst=1, validate_per_batch=1, min_interval_seconds=6 * 3600
+    ),
 }
 
 
@@ -79,6 +87,22 @@ def provider_host(url: str) -> str | None:
 def min_interval(url: str) -> int:
     host = provider_host(url)
     return provider(host).min_interval_seconds if host else 0
+
+
+def source_provider(method: AccessMethod, url: str) -> str | None:
+    """The budget a source draws from: host-browser sources have one of their own.
+
+    The pilot is Threads-only, so every HOST_BROWSER source lands in `ego:threads`; a second
+    host-browser site needs its own bucket (for example `ego:<host>`).
+    """
+    if method is AccessMethod.HOST_BROWSER:
+        return EGO_THREADS
+    return provider_host(url)
+
+
+def source_min_interval(method: AccessMethod, url: str) -> int:
+    key = source_provider(method, url)
+    return provider(key).min_interval_seconds if key else 0
 
 
 class ProviderGate:

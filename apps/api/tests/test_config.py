@@ -37,3 +37,10 @@ def test_cards_use_antigravity_and_claude_sonnet_only() -> None:
     assert settings.card_claude and settings.card_claude_model == "claude-sonnet-5-5"
     assert not settings.card_codex_enabled
     assert not settings.card_qwen_fallback and not settings.card_qwen_alongside
+
+
+def test_the_threads_ego_pilot_is_off_by_default() -> None:
+    settings = Settings(_env_file=None)
+    assert settings.threads_ego_enabled is False
+    assert settings.ego_profile_name == "news-insight-threads"
+    assert settings.ego_browser_bin == "~/.local/bin/ego-browser"

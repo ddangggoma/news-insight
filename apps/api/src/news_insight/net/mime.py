@@ -26,4 +26,5 @@ EXPECTED_MIME: dict[AccessMethod, frozenset[str]] = {
     AccessMethod.ATPROTO: JSON_MIME,
     AccessMethod.ACTIVITYPUB: JSON_MIME,
     AccessMethod.RESEARCH_API: JSON_MIME | FEED_MIME,
+    AccessMethod.HOST_BROWSER: HTML_MIME,
 }

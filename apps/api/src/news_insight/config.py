@@ -143,6 +143,13 @@ class Settings(BaseSettings):
         default="",
         validation_alias=AliasChoices("signal_telegram_chat_id", "watchdog_telegram_chat_id"),
     )
+    # Threads keyword searches read through ego lite on the host (collect/ego.py, 2026-12-07
+    # pilot). Off unless set in the live .env; the host run (`news-insight collect host`) reads
+    # these, the containers never do.
+    threads_ego_enabled: bool = False
+    ego_browser_bin: str = "~/.local/bin/ego-browser"
+    ego_profile_name: str = "news-insight-threads"
+    ego_state_path: str = "~/.news-insight/ego-threads.json"
     buzz_summary_limit: int = 12  # clusters summarised per host card run
 
 
